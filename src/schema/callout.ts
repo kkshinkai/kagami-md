@@ -15,10 +15,10 @@ import { CompletionField } from './completionfield.js';
 import type { DOMNode } from '../editor/dom.js';
 import type { KagamiMD } from '../editor/editor.js';
 import { PluginDesc } from '../editor/plugin.js';
-import { ControlHold } from '../editor/hold.js';
+import { elementRect, syncControlExpanded, unregisteredControl, type RegisteredControl } from '../editor/widget.js';
 import type { EditorLoc } from '../source/index.js';
 import { insert, keptShape, remove, reshape, split, update, type Shape } from '../transform/transform.js';
-import type { CompletionActions, CompletionSnapshot, CompletionSource } from '../editor/completion.js';
+import { triggerRange, type TriggerSource } from '../editor/trigger.js';
 import {
   nodeView, registerNodeView, registerBlockView, type BlockView,
   type HandleTarget
@@ -91,20 +91,20 @@ export const calloutIcons: Record<KagamiMD.CalloutType, string> = {
   caution: '<path d="M12 16h.01" /><path d="M12 8v4" /><path d="M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z" />',
 };
 
-/** Frozen choice objects shared with every callout type-picker event payload. */
-const calloutTypeChoices: readonly KagamiMD.CalloutTypeChoice[] = Object.freeze(
+/** Frozen choice objects exported on `KagamiMD.calloutTypes`. */
+export const calloutTypeChoices: readonly KagamiMD.CalloutTypeChoice[] = Object.freeze(
   calloutTypeOrder.map(value => Object.freeze({ value, label: calloutLabels[value] })),
 );
 
-/** Complete `[!` in the first paragraph of a quote using the parser's declaration grammar. */
-export const calloutCompletionSource: CompletionSource<KagamiMD.CalloutCompletionCandidate> = {
-  kind: 'callout',
+/** Recognize `[!` in the first paragraph of a quote using the parser's declaration grammar. */
+export const calloutTriggerSource: TriggerSource = {
+  type: 'callout',
   match(state) {
     const field = CompletionField.read(state);
     if (!field) return null;
     const { head, caret } = field;
     const before = field.source.slice(0, caret);
-    // `[!` opens callout completion only in the first paragraph of a block quote.
+    // `[!` opens a callout trigger only in the first paragraph of a block quote.
     if (
       head.parent.type !== schema.nodes.paragraph ||
       head.depth <= 1 ||
@@ -122,19 +122,12 @@ export const calloutCompletionSource: CompletionSource<KagamiMD.CalloutCompletio
     // Consume an existing `]` right after the typed prefix (such as `[!]`) so completion does not leave `[!TIP]]`.
     let to = caret;
     if (closing >= caret && !/[\s\[!]/u.test(field.source.slice(caret, closing))) to = closing + 1;
-    return { query: before.slice(2), from: field.start, to: field.start + to };
+    return { query: before.slice(2), from: field.start, to: field.start + to, openerLength: 2 };
   },
-  enabled: () => true,
-  candidates(query) {
-    const lower = query.toLowerCase();
-    return calloutTypeOrder
-      .filter(type => type.startsWith(lower) || calloutLabels[type].startsWith(lower))
-      .map(type => ({ id: type, value: type, label: calloutLabels[type] }));
-  },
-  apply(candidate, prompt, state) {
+  apply(value, prompt, state) {
     const field = CompletionField.read(state);
-    if (!field || !candidate.value || /[\r\n]/u.test(candidate.value)) return null;
-    const marker = `[!${candidate.value.toUpperCase()}]`;
+    if (!field || !value || /[\r\n]/u.test(value)) return null;
+    const marker = `[!${value.toUpperCase()}]`;
     const tail = field.source.slice(prompt.to - field.start);
     // A callout declaration must end the line or precede horizontal whitespace, so `[!]Title` needs one space.
     const separator = tail && !/^[ \t\r\n]/.test(tail) ? ' ' : '';
@@ -145,16 +138,18 @@ export const calloutCompletionSource: CompletionSource<KagamiMD.CalloutCompletio
     const valid =
       prompt.from === field.start &&
       declaration instanceof CalloutDeclarationSyntax &&
-      declaration.calloutType === candidate.value &&
+      declaration.calloutType === value &&
       source.slice(declaration.start, declaration.closing.end) === marker;
     return valid ? replacement : null;
   },
   same: () => true,
-  publish: (
-    state: CompletionSnapshot<KagamiMD.CalloutCompletionCandidate>,
-    _prompt,
-    actions: CompletionActions,
-  ): KagamiMD.CalloutCompletion => ({ kind: 'callout', ...state, ...actions }),
+  snapshot: (id, prompt, rect) => ({
+    type: 'callout',
+    id,
+    range: triggerRange(prompt.from, prompt.to),
+    query: prompt.query,
+    rect,
+  }),
 };
 
 /** Set a callout declaration at `position` or the selection, converting a quote when needed. */
@@ -413,9 +408,10 @@ class TitleView implements BlockView {
   private readonly mount: HTMLSpanElement;
   private readonly button: HTMLButtonElement;
   private readonly icon: SVGSVGElement;
-  private readonly controlHold: ControlHold;
+  private readonly control: RegisteredControl;
   private destroyed = false;
 
+  /** Mount the callout type button after the editable title so composition can start at its first character. */
   constructor(
     private node: Node,
     readonly view: EditorView,
@@ -443,45 +439,33 @@ class TitleView implements BlockView {
     this.contentDOM.setAttribute('role', 'group');
     this.contentDOM.setAttribute('aria-label', 'Callout title');
     this.dom.appendChild(mount);
-    this.controlHold = new ControlHold({
-      element: () => this.button,
-      pos: () => this.calloutPos(),
-      held: value => {
-        if (value) this.button.setAttribute('aria-expanded', 'true');
-        else this.button.removeAttribute('aria-expanded');
+    this.control = editor ? editor.widgets.registerControl({
+      element: () => (this.destroyed || this.view.isDestroyed ? null : this.button),
+      pos: () => (this.destroyed || this.view.isDestroyed ? undefined : this.calloutPos()),
+      setExpanded: (expanded, controlsId) => {
+        if (!this.destroyed) syncControlExpanded(this.button, expanded, controlsId);
       },
-    });
-    this.button.onclick = () => this.requestTypeMenu();
+    }) : unregisteredControl;
+    this.button.onclick = () => this.activateTypeControl();
     this.button.onkeydown = event => {
       if (!view.isDestroyed && routeHistoryKey(view, event)) event.stopPropagation();
     };
     this.sync();
   }
 
-  /** Emit `_onDidClickCalloutType` with the live position, geometry, hold token, and mutation callbacks. */
-  private requestTypeMenu(): void {
+  /** Emit pure-JSON `callout-type` click with live control ID, position, and rect. */
+  private activateTypeControl(): void {
     const { editor, view } = this;
     if (this.destroyed || view.isDestroyed || !canRunCommand(view.state, view)) return;
     const pos = this.calloutPos();
-    if (!editor || editor.isDestroyed() || pos === undefined) return;
-    const alive = (): boolean => !this.destroyed && !view.isDestroyed && !editor.isDestroyed();
-    editor._onDidClickCalloutType.fire({
+    if (!editor || editor.isDisposed() || pos === undefined) return;
+    editor.widgets.clickControl(Object.freeze({
+      type: 'callout-type',
+      controlId: this.control.id,
       pos: pos as EditorLoc,
-      rect: this.button.getBoundingClientRect(),
-      type: this.calloutType,
-      types: calloutTypeChoices,
-      hold: () => this.controlHold.acquire(alive),
-      setType: type => {
-        if (!alive()) return false;
-        const current = this.calloutPos();
-        return current !== undefined && editor.state.runCommand(setCalloutType(type, current));
-      },
-      toQuote: () => {
-        if (!alive()) return false;
-        const current = this.calloutPos();
-        return current !== undefined && editor.state.runCommand(calloutToQuote(current));
-      },
-    });
+      rect: elementRect(this.button),
+      calloutType: this.calloutType,
+    }));
   }
 
   /** Position of the owning `callout` node, or `undefined` when detached or view-destroyed. */
@@ -527,7 +511,7 @@ class TitleView implements BlockView {
     return true;
   }
 
-  /** Isolate button events from ProseMirror's editor surface; Undo/Redo keys route through `button.onkeydown`. */
+  /** Isolate button events from ProseMirror's editor view; Undo/Redo keys route through `button.onkeydown`. */
   stopEvent(event: Event): boolean {
     return this.button.contains(event.target as DOMNode);
   }
@@ -545,6 +529,7 @@ class TitleView implements BlockView {
   /** Release listener callbacks and unregister this heading view from `calloutView`. */
   destroy(): void {
     this.destroyed = true;
+    this.control.dispose();
     this.remove();
     this.button.onclick = null;
     this.button.onkeydown = null;

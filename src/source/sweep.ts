@@ -86,8 +86,8 @@ class SweepContext {
     readonly before: Source | null, readonly doc: Node,
     readonly mapping: Mapping | null, readonly changes: readonly Change[]) {
     this.inverse = mapping && mapping.invert();
-    this.kept = KeptChildren.of(doc, options);
-    this.oldKept = before && KeptChildren.of(before.doc, options);
+    this.kept = new KeptChildren(doc, options);
+    this.oldKept = before && new KeptChildren(before.doc, options);
   }
 
   document(): Swept {

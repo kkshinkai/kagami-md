@@ -106,7 +106,7 @@ class BlockDragView {
   private document: Document;
   private window: Window;
   private readonly host: HTMLElement;
-  private surface: HTMLElement;
+  private pane: HTMLElement;
   private connected = false;
   private readonly blocks: BlockLayout;
   private readonly handle: BlockHandle;
@@ -127,7 +127,7 @@ class BlockDragView {
     this.document = view.dom.ownerDocument;
     this.window = this.document.defaultView!;
     this.host = view.dom.parentElement!;
-    this.surface = brushSurface(this.host);
+    this.pane = brushPane(this.host);
     this.gutter = this.host.appendChild(this.document.createElement('div'));
     this.gutter.className = 'md-block-gutter';
     this.gutter.contentEditable = 'false';
@@ -151,16 +151,16 @@ class BlockDragView {
 
   private refreshConnection() {
     const connected = this.host.isConnected;
-    const surface = brushSurface(this.host);
+    const pane = brushPane(this.host);
     const document = this.host.ownerDocument;
-    if (this.connected === connected && this.surface === surface && this.document === document) return;
+    if (this.connected === connected && this.pane === pane && this.document === document) return;
     this.connected = connected;
-    this.surface.removeEventListener('pointerdown', this.startPointerBrush, true);
-    this.surface.removeEventListener('mousedown', this.startMouseBrush, true);
-    this.surface.removeEventListener('click', this.finishClick, true);
+    this.pane.removeEventListener('pointerdown', this.startPointerBrush, true);
+    this.pane.removeEventListener('mousedown', this.startMouseBrush, true);
+    this.pane.removeEventListener('click', this.finishClick, true);
     this.document.removeEventListener('scroll', this.paintLayout, true);
     this.window.removeEventListener('resize', this.paintLayout);
-    this.surface = surface;
+    this.pane = pane;
     if (this.brush) this.releaseBrush();
     this.drag.disconnect();
     this.document = document;
@@ -169,9 +169,9 @@ class BlockDragView {
     this.layout.refreshAncestors();
     if (!connected) return;
     // Capture establishes gesture ownership before PM/browser default handlers run.
-    this.surface.addEventListener('pointerdown', this.startPointerBrush, true);
-    this.surface.addEventListener('mousedown', this.startMouseBrush, true);
-    this.surface.addEventListener('click', this.finishClick, true);
+    this.pane.addEventListener('pointerdown', this.startPointerBrush, true);
+    this.pane.addEventListener('mousedown', this.startMouseBrush, true);
+    this.pane.addEventListener('click', this.finishClick, true);
     this.document.addEventListener('scroll', this.paintLayout, true);
     this.window.addEventListener('resize', this.paintLayout);
   }
@@ -203,7 +203,7 @@ class BlockDragView {
       event.button !== 0 ||
       !this.view.editable ||
       this.view.composing ||
-      !canStartBrush(this.view, this.surface, this.gutter, event)
+      !canStartBrush(this.view, this.pane, this.gutter, event)
     )
       return;
     const trailingParagraph = this.isBelowDocument(event);
@@ -276,7 +276,7 @@ class BlockDragView {
       top: Math.min(y, brush.mouse.y),
       bottom: Math.max(y, brush.mouse.y),
     };
-    const region = brushRegion(this.view, this.surface, this.gutter);
+    const region = brushRegion(this.view, this.pane, this.gutter);
     const visible = {
       left: Math.max(rect.left, region.left),
       right: Math.min(rect.right, region.right),
@@ -365,7 +365,7 @@ class BlockDragView {
       event.ctrlKey ||
       event.metaKey ||
       event.shiftKey ||
-      !canStartBrush(this.view, this.surface, this.gutter, event)
+      !canStartBrush(this.view, this.pane, this.gutter, event)
     )
       return false;
     const { doc } = this.view.state;
@@ -437,17 +437,17 @@ class BlockDragView {
     this.gutter.remove();
     this.host.removeEventListener('pointermove', this.hover);
     this.host.removeEventListener('pointerleave', this.leave);
-    this.surface.removeEventListener('pointerdown', this.startPointerBrush, true);
-    this.surface.removeEventListener('mousedown', this.startMouseBrush, true);
-    this.surface.removeEventListener('click', this.finishClick, true);
+    this.pane.removeEventListener('pointerdown', this.startPointerBrush, true);
+    this.pane.removeEventListener('mousedown', this.startMouseBrush, true);
+    this.pane.removeEventListener('click', this.finishClick, true);
     this.document.removeEventListener('scroll', this.paintLayout, true);
     this.window.removeEventListener('resize', this.paintLayout);
   }
 }
 
 /** The declared document pane, or the editor's own host when no pane is declared. */
-function brushSurface(host: HTMLElement): HTMLElement {
-  return host.closest<HTMLElement>('[data-editor-surface]') ?? host;
+function brushPane(host: HTMLElement): HTMLElement {
+  return host.closest<HTMLElement>('[data-editor-pane]') ?? host;
 }
 
 function clientBox(element: HTMLElement): Rect {
@@ -470,12 +470,12 @@ function clientBox(element: HTMLElement): Rect {
   };
 }
 
-/** The visible document surface in which a brush can start and be drawn. */
-function brushRegion(view: EditorView, surface: HTMLElement, gutter: HTMLElement): Rect {
+/** The visible document pane in which a brush can start and be drawn. */
+function brushRegion(view: EditorView, pane: HTMLElement, gutter: HTMLElement): Rect {
   const host = view.dom.parentElement!;
   const editor = view.dom.getBoundingClientRect();
-  const region = { ...clientBox(surface) };
-  if (surface === host) region.left = Math.min(region.left, gutter.getBoundingClientRect().left);
+  const region = { ...clientBox(pane) };
+  if (pane === host) region.left = Math.min(region.left, gutter.getBoundingClientRect().left);
   region.top = Math.max(region.top, editor.top);
   region.bottom = Math.min(region.bottom, editor.bottom);
   for (let node: HTMLElement | null = host; node; node = node.parentElement) {
@@ -502,7 +502,7 @@ function brushRegion(view: EditorView, surface: HTMLElement, gutter: HTMLElement
 /** Whether a press falls in document whitespace available for brushing. */
 function canStartBrush(
   view: EditorView,
-  surface: HTMLElement,
+  pane: HTMLElement,
   gutter: HTMLElement,
   event: MouseEvent,
 ): boolean {
@@ -517,7 +517,7 @@ function canStartBrush(
       ))
   )
     return false;
-  const region = brushRegion(view, surface, gutter);
+  const region = brushRegion(view, pane, gutter);
   if (
     event.clientX < region.left ||
     event.clientX >= region.right ||
@@ -545,7 +545,7 @@ function canStartBrush(
   if (!layout) return false;
   if (layout.field?.contains(target)) return false;
   // Paragraphs/headings and self-contained fields (table, code, math, definitions) own their
-  // complete row/surface. Container chrome is whitespace only outside those child fields.
+  // complete row/box. Container chrome is whitespace only outside those child fields.
   return layout.brush === true;
 }
 

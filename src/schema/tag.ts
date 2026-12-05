@@ -8,14 +8,8 @@
 import type { Node } from 'prosemirror-model';
 import { Plugin, PluginKey, TextSelection, type EditorState } from 'prosemirror-state';
 import { Decoration } from 'prosemirror-view';
-import { TagSyntax, WikilinkSyntax } from '../syntax/index.js';
-import {
-  queryCompletionProviders,
-  type CompletionActions,
-  type CompletionSnapshot,
-  type CompletionSource,
-} from '../editor/completion.js';
-import type { KagamiMD } from '../editor/editor.js';
+import { TagSyntax, WikiEmbedSyntax, WikilinkSyntax } from '../syntax/index.js';
+import { triggerRange, type TriggerSource } from '../editor/trigger.js';
 import { CompletionField } from './completionfield.js';
 import { schema } from '../types/schema.js';
 import { META, REVEALED, CAPSULE_START, revealState, type SourcePresentation } from '../editor/reveal.js';
@@ -28,8 +22,9 @@ export function tag(): PluginDesc[] {
 }
 
 /** Tags are recognized and checked by the parser before their spelling is inserted. */
-export const tagCompletionSource: CompletionSource<KagamiMD.CompletionCandidate> = {
-  kind: 'tag',
+export const tagTriggerSource: TriggerSource = {
+  type: 'tag',
+  /** Recognize a tag at the caret outside other parser-owned occurrences. */
   match(state) {
     const field = CompletionField.read(state);
     if (!field) return null;
@@ -37,7 +32,7 @@ export const tagCompletionSource: CompletionSource<KagamiMD.CompletionCandidate>
     const from = before.lastIndexOf('#');
     const wiki = before.lastIndexOf('[[');
     if (!field.starts(from) || wiki > from) return null;
-    if (field.syntax.some(token => token instanceof WikilinkSyntax && token.start === wiki &&
+    if (field.syntax.some(token => (token instanceof WikilinkSyntax || token instanceof WikiEmbedSyntax) &&
         token.start <= field.caret && field.caret <= token.end)) return null;
     // A parser-owned name leaves a bare # and '# ' available to heading input.
     const found = field.syntax.find(token => token instanceof TagSyntax && token.start === from);
@@ -49,25 +44,27 @@ export const tagCompletionSource: CompletionSource<KagamiMD.CompletionCandidate>
     const end = Math.max(field.caret, found.end);
     // A space after the tag stays after the name: replace it with the one space the
     // replacement writes, so the caret ends after it and no second space is left.
-    return { query, from: field.start + from, to: field.start + end + (field.source[end] === ' ' ? 1 : 0) };
+    return { query, from: field.start + from, to: field.start + end + (field.source[end] === ' ' ? 1 : 0), openerLength: 1 };
   },
-  enabled: editor => (editor?.getTagCompletionProviders().length ?? 0) > 0,
-  candidates: (query, signal, editor) =>
-    queryCompletionProviders(editor?.getTagCompletionProviders() ?? [], query, signal, editor),
-  apply(candidate, prompt, state) {
+  apply(value, prompt, state) {
     const field = CompletionField.read(state);
-    if (!field || !candidate.value || /[\r\n]/u.test(candidate.value)) return null;
-    const replacement = `#${candidate.value} `;
+    if (!field || !value || /[\r\n]/u.test(value)) return null;
+    const replacement = `#${value} `;
     const source = field.replace(prompt.from, prompt.to, replacement);
     if (source === null) return null;
     const from = prompt.from - field.start;
     const valid = field.parse(source).some(token => token instanceof TagSyntax && token.start === from &&
-      source.slice(token.start, token.end) === `#${candidate.value}`);
+      source.slice(token.start, token.end) === `#${value}`);
     return valid ? replacement : null;
   },
   same: () => true,
-  publish: (state: CompletionSnapshot<KagamiMD.CompletionCandidate>, _prompt, actions: CompletionActions): KagamiMD.TagCompletion =>
-    ({ kind: 'tag', ...state, ...actions }),
+  snapshot: (id, prompt, rect) => ({
+    type: 'tag',
+    id,
+    range: triggerRange(prompt.from, prompt.to),
+    query: prompt.query,
+    rect,
+  }),
 };
 
 /** Source visibility follows the shared pointer and composition lifetime. */

@@ -6,30 +6,40 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { routeHistoryKey } from '../editor/input.js';
-import { canRunCommand } from '../state/input.js';
-import type { Command as PMCommand, EditorState } from 'prosemirror-state';
-import { CellSelection, type Rect } from 'prosemirror-tables';
-import { ControlHold } from '../editor/hold.js';
+import { canRunCommand, compositionState } from '../state/input.js';
+import { TextSelection, type EditorState } from 'prosemirror-state';
+import { cellAround, CellSelection, type Rect } from 'prosemirror-tables';
+import { elementRect, syncControlExpanded, unregisteredControl, type RegisteredControl } from '../editor/widget.js';
 import type { KagamiMD } from '../editor/editor.js';
 import type { EditorLoc } from '../source/index.js';
 import {
-  alignTableColumns, deleteTableColumn, deleteTableRow, insertTableAxis, moveTableColumn, moveTableRow, onTableAxis,
-  tableGrid,
+  insertTableAxis, moveTableColumn, moveTableRow, tableGrid,
 } from './table.js';
 import { TableDrag } from './tabledrag.js';
-import type { TableView } from './tableview.js';
+import { tableStructuralRevision, type TableView } from './tableview.js';
 
 const svgNamespace = 'http://www.w3.org/2000/svg';
 
-interface Target { readonly axis: TableHandles.Axis; readonly index: number }
-
-interface Handle {
-  dom: HTMLDivElement;
-  axis: TableHandles.Axis;
-  index: number;
-  selected: boolean;
+/** One row or column of the current table revision. */
+interface Target {
+  readonly axis: TableHandles.Axis;
+  readonly index: number;
 }
 
+/** The single mounted button and control ID for a logical axis target. */
+interface Handle extends Target {
+  readonly dom: HTMLDivElement;
+  readonly button: HTMLButtonElement;
+  readonly control: RegisteredControl;
+}
+
+/** A cell that exposes its two axis handles and, at the table edges, the add buttons. */
+interface Cell {
+  readonly row: number;
+  readonly column: number;
+}
+
+/** A layout pass measures all positions against the same table and scrolling viewport. */
 interface TableLayout {
   outer: DOMRect;
   port: DOMRect;
@@ -43,27 +53,26 @@ export class TableHandles {
   readonly controls: HTMLDivElement;
   readonly indicator: HTMLDivElement;
   readonly outline: HTMLDivElement;
-  readonly rowHandle: Handle;
-  readonly columnHandle: Handle;
-  readonly selectedHandle: Handle;
   readonly addRow: HTMLDivElement;
   readonly addColumn: HTMLDivElement;
-  readonly handles: Handle[];
   readonly drag: TableDrag;
-  private readonly holds: Record<TableHandles.Axis, ControlHold>;
-  private readonly heldAxes = new Set<TableHandles.Axis>();
+  private readonly liveHandles = new Map<string, Handle>();
+  private readonly expandedKeys = new Set<string>();
+  private readonly unmountedHandle: Handle;
+  private revision: number | undefined;
+  private activeCell: Cell | null = null;
+  private hover: Cell | null = null;
+  private selectedRect: Rect | null = null;
   document: Document;
   window: Window;
   connected = false;
-  row = 0;
-  column = 0;
-  hover = false;
   menu: TableHandles.Axis | null = null;
   selected: Target | null = null;
   observer: ResizeObserver | null = null;
   frame: number | null = null;
   private destroyed = false;
 
+  /** Set up the table's controls outside contentDOM and bind gestures to their stable parent. */
   constructor(readonly owner: TableView) {
     this.document = owner.dom.ownerDocument;
     this.window = this.document.defaultView!;
@@ -75,25 +84,17 @@ export class TableHandles {
     this.outline.hidden = true;
     this.indicator.setAttribute('aria-hidden', 'true');
     this.outline.setAttribute('aria-hidden', 'true');
-    this.rowHandle = this.createHandle('row', false);
-    this.columnHandle = this.createHandle('column', false);
-    this.selectedHandle = this.createHandle('row', true);
-    this.handles = [this.rowHandle, this.columnHandle, this.selectedHandle];
+    this.unmountedHandle = this.createHandle('row', 0);
     this.addRow = this.createAddButton('row');
     this.addColumn = this.createAddButton('column');
-    this.controls.append(this.indicator, this.outline);
-    for (const handle of this.handles) this.controls.append(handle.dom);
-    this.controls.append(this.addRow, this.addColumn);
+    this.controls.append(this.indicator, this.outline, this.addRow, this.addColumn);
     this.owner.dom.append(this.controls);
-    this.holds = {
-      row: this.controlHold('row'),
-      column: this.controlHold('column'),
-    };
     this.drag = new TableDrag(this);
     this.controls.addEventListener('pointerdown', this.drag.pointerDown, true);
     this.controls.addEventListener('mousedown', this.drag.mouseDown, true);
     this.controls.addEventListener('dragstart', this.drag.consume);
     this.controls.addEventListener('keydown', this.handleKey);
+    this.controls.addEventListener('focusout', this.focusOut);
     this.controls.addEventListener('click', this.click);
     this.owner.dom.addEventListener('pointermove', this.hoverMove);
     this.owner.dom.addEventListener('pointerleave', this.hoverLeave);
@@ -101,39 +102,55 @@ export class TableHandles {
     this.scheduleLayout();
   }
 
+  /** The drag preview follows the selected mount. Cleanup can also run after that mount retires. */
+  get selectedHandle(): Handle {
+    if (this.selected) {
+      const handle = this.liveHandles.get(`${this.selected.axis}-${this.selected.index}`);
+      if (handle) return handle;
+    }
+    return this.unmountedHandle;
+  }
+
+  /** Create overlay DOM in the table's current document. */
   div(className: string): HTMLDivElement {
     const element = this.document.createElement('div');
     element.className = className;
     return element;
   }
 
-  createHandle(axis: TableHandles.Axis, selected: boolean): Handle {
-    const dom = this.div('kagami-table-handle-mount');
-    const axes: TableHandles.Axis[] = selected ? ['row', 'column'] : [axis];
-    for (const direction of axes) {
-      const button = this.document.createElement('button');
-      button.type = 'button';
-      button.className = 'kagami-table-drag-handle';
-      button.dataset.axis = direction;
-      const svg = this.document.createElementNS(svgNamespace, 'svg');
-      svg.setAttribute('viewBox', '0 0 24 24');
-      svg.setAttribute('fill', 'currentColor');
-      svg.setAttribute('aria-hidden', 'true');
-      for (const y of [5, 12, 19]) {
-        const circle = this.document.createElementNS(svgNamespace, 'circle');
-        circle.setAttribute('cx', '12');
-        circle.setAttribute('cy', String(y));
-        circle.setAttribute('r', '2');
-        svg.append(circle);
-      }
-      button.append(svg);
-      dom.append(button);
+  /** Build one fixed-axis button. Only a mounted revision receives a control registration. */
+  private createHandle(axis: TableHandles.Axis, index: number, revision?: number): Handle {
+    const dom = this.div('kagami-table-axis-mount');
+    dom.dataset.axis = axis;
+    dom.dataset.index = String(index);
+    dom.hidden = true;
+    const button = dom.appendChild(this.document.createElement('button'));
+    button.type = 'button';
+    button.className = 'kagami-table-drag-handle';
+    button.dataset.axis = axis;
+    button.dataset.index = String(index);
+    const label = axis === 'row' ? 'Row' : 'Column';
+    button.setAttribute('aria-label', `${label} ${index + 1} actions`);
+    const svg = this.document.createElementNS(svgNamespace, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'currentColor');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const y of [5, 12, 19]) {
+      const circle = this.document.createElementNS(svgNamespace, 'circle');
+      circle.setAttribute('cx', '12');
+      circle.setAttribute('cy', String(y));
+      circle.setAttribute('r', '2');
+      svg.append(circle);
     }
-    return { dom, axis, selected, index: 0 };
+    button.append(svg);
+    const control = revision === undefined ? unregisteredControl : this.registerAxisControl(axis, index, button, revision);
+    return { dom, button, control, axis, index };
   }
 
-  createAddButton(axis: TableHandles.Axis): HTMLDivElement {
+  /** Mount an initially hidden add button along the final row or column. */
+  private createAddButton(axis: TableHandles.Axis): HTMLDivElement {
     const mount = this.div('kagami-table-add-mount');
+    mount.hidden = true;
     const button = this.document.createElement('button');
     button.type = 'button';
     button.className = 'kagami-table-add';
@@ -154,16 +171,30 @@ export class TableHandles {
     return mount;
   }
 
-  concerns(): boolean {
-    return this.hover || !!this.drag.state || !!this.selected || !!this.menu || !!this.selectionRect() ||
-      this.connected !== this.owner.dom.isConnected || this.document !== this.owner.dom.ownerDocument;
+  /** Entering a table starts its controls; leaving still updates any previously drawn state. */
+  private concerns(): boolean {
+    const pos = this.owner.getPos();
+    const selection = this.owner.view.state.selection;
+    return !!this.hover || !!this.drag.state || !!this.selected || !!this.selectedRect || !!this.activeCell ||
+      this.liveHandles.size > 0 || this.expandedKeys.size > 0 || this.connected !== this.owner.dom.isConnected ||
+      this.document !== this.owner.dom.ownerDocument ||
+      pos !== undefined && selection.from > pos && selection.to < pos + this.owner.node.nodeSize;
   }
 
+  /** Reconcile the current selection with this table occurrence after the view has updated its node positions. */
   refresh(previous: EditorState, force = false): void {
     if (!force && !this.concerns()) return;
     this.refreshConnection();
-    if (previous.doc !== this.owner.view.state.doc || !this.available()) this.drag.cancel();
-    const rect = this.selectionRect();
+    const available = this.available();
+    if (previous.doc !== this.owner.view.state.doc || !available) this.drag.cancel();
+    if (!available) this.hover = null;
+    const cell = this.selectionRect();
+    const selection = this.owner.view.state.selection;
+    this.activeCell = available && cell && (selection instanceof TextSelection ||
+      cell.bottom === cell.top + 1 && cell.right === cell.left + 1)
+      ? { row: cell.top, column: cell.left } : null;
+    const rect = selection instanceof CellSelection ? cell : null;
+    this.selectedRect = rect;
     const map = tableGrid(this.owner.node);
     const row = rect && map && rect.left === 0 && rect.right === map.width && rect.bottom - rect.top === 1;
     const column = rect && map && rect.top === 0 && rect.bottom === map.height && rect.right - rect.left === 1;
@@ -176,21 +207,22 @@ export class TableHandles {
     } else {
       this.selected = null;
     }
-    this.menu = this.selected && this.available() && this.heldAxes.has(this.selected.axis)
-      ? this.selected.axis : null;
+    this.menu = this.selected && this.expandedKeys.has(`${this.selected.axis}-${this.selected.index}`) ? this.selected.axis : null;
     this.render();
     this.layout();
   }
 
-  refreshConnection(): void {
+  /** Rebind layout listeners and release control ownership when the table leaves its document. */
+  private refreshConnection(): void {
     const connected = this.owner.dom.isConnected;
     const document = this.owner.dom.ownerDocument;
     if (connected === this.connected && document === this.document) return;
-    this.connected = connected;
     this.releaseConnection();
+    if (this.connected) this.retireHandles();
+    this.connected = connected;
     this.document = document;
     this.window = document.defaultView!;
-    this.hover = false;
+    this.hover = null;
     this.menu = null;
     if (!connected) return;
     this.window.addEventListener('scroll', this.layout, true);
@@ -204,7 +236,8 @@ export class TableHandles {
     }
   }
 
-  releaseConnection(): void {
+  /** Release window observers, frames and pointer capture belonging to this connection. */
+  private releaseConnection(): void {
     this.drag.cancel();
     if (this.frame !== null) this.window.cancelAnimationFrame(this.frame);
     this.frame = null;
@@ -215,40 +248,82 @@ export class TableHandles {
     this.document.fonts?.removeEventListener('loadingdone', this.fontsLoaded);
   }
 
+  /** Only a live, editable grid outside composition accepts handle gestures. */
   available(): boolean {
-    return !this.owner.view.isDestroyed && canRunCommand(this.owner.view.state, this.owner.view) &&
+    return !this.destroyed && !this.owner.view.isDestroyed && canRunCommand(this.owner.view.state, this.owner.view) &&
       !!tableGrid(this.owner.node);
   }
 
+  /** Read a column's explicit alignment or the public default alignment. */
   private columnAlign(index: number): KagamiMD.TableAlign {
     return this.owner.node.attrs.alignments[index] ?? 'default';
   }
 
+  /** Reconcile the needed axis buttons in place so selecting, focusing or expanding one preserves its ID. */
   render(): void {
-    const disabled = !this.available();
-    this.controls.hidden = disabled;
-    this.rowHandle.index = this.row;
-    this.columnHandle.index = this.column;
-    this.selectedHandle.axis = this.selected?.axis ?? 'row';
-    this.selectedHandle.index = this.selected?.index ?? 0;
-    for (const handle of this.handles) {
-      handle.dom.dataset.axis = handle.axis;
-      handle.dom.dataset.index = String(handle.index);
-      handle.dom.dataset.selected = String(handle.selected);
-      for (const button of handle.dom.querySelectorAll('button')) {
-        button.dataset.index = String(handle.index);
-        button.disabled = disabled;
-        const label = button.dataset.axis === 'row' ? 'Row' : 'Column';
-        button.setAttribute('aria-label', `${label} ${handle.index + 1} actions`);
-        if (handle.selected && this.menu === button.dataset.axis) button.setAttribute('aria-expanded', 'true');
-        else button.removeAttribute('aria-expanded');
+    const pos = this.owner.getPos();
+    const revision = pos === undefined ? undefined : tableStructuralRevision(this.owner.view.state, pos);
+    if (this.revision !== revision) {
+      this.revision = revision;
+      this.retireHandles();
+    }
+    const map = tableGrid(this.owner.node);
+    const mounted = map !== null && !this.destroyed && !this.owner.view.isDestroyed && this.owner.view.editable &&
+      this.owner.dom.isConnected && revision !== undefined;
+    const enabled = mounted && canRunCommand(this.owner.view.state, this.owner.view);
+    this.controls.hidden = !enabled;
+    const wanted = new Set<string>();
+    if (mounted) {
+      const targets: Target[] = [];
+      for (const cell of [this.activeCell, this.hover]) {
+        if (!cell || cell.row >= map.height || cell.column >= map.width) continue;
+        targets.push({ axis: 'row', index: cell.row }, { axis: 'column', index: cell.column });
+      }
+      if (this.selected) targets.push(this.selected);
+      for (const { axis, index } of targets) {
+        const key = `${axis}-${index}`;
+        wanted.add(key);
+        if (this.liveHandles.has(key)) continue;
+        const handle = this.createHandle(axis, index, revision);
+        this.liveHandles.set(key, handle);
+        this.controls.insertBefore(handle.dom, this.addRow);
       }
     }
-    for (const button of this.controls.querySelectorAll<HTMLButtonElement>('.kagami-table-add')) {
-      button.disabled = disabled;
+    for (const [key, handle] of this.liveHandles) {
+      if (!mounted || !wanted.has(key) && !this.expandedKeys.has(key) && handle.button !== this.owner.view.root.activeElement) {
+        this.retireHandle(key, handle);
+        continue;
+      }
+      handle.button.disabled = !enabled;
+      if (!enabled) handle.dom.hidden = true;
+      handle.dom.dataset.selected = String(this.selected?.axis === handle.axis && this.selected.index === handle.index);
+      if (!this.drag.state) {
+        delete handle.dom.dataset.dragging;
+        handle.dom.style.removeProperty('transform');
+      }
     }
+    for (const mount of [this.addRow, this.addColumn]) {
+      (mount.firstElementChild as HTMLButtonElement).disabled = !enabled;
+      if (!enabled || !this.activeCell && !this.hover) mount.hidden = true;
+    }
+    if (!this.selectedRect || !enabled) this.outline.hidden = true;
   }
 
+  /** Remove the binding before destroying it, since collapsing an expanded control calls back into the view. */
+  private retireHandle(key: string, handle: Handle): void {
+    this.liveHandles.delete(key);
+    this.expandedKeys.delete(key);
+    handle.control.dispose();
+    handle.dom.remove();
+  }
+
+  /** Release all IDs belonging to the previous table revision or connection. */
+  private retireHandles(): void {
+    this.menu = null;
+    for (const [key, handle] of this.liveHandles) this.retireHandle(key, handle);
+  }
+
+  /** Measure on the next frame after the table's native DOM children have been updated. */
   scheduleLayout(): void {
     if (this.frame !== null || this.owner.view.isDestroyed) return;
     this.frame = this.window.requestAnimationFrame(() => {
@@ -257,14 +332,19 @@ export class TableHandles {
     });
   }
 
-  selectionRect(): Rect | null {
+  /** Locate the text selection's head cell or the native cell rectangle in this particular table occurrence. */
+  private selectionRect(): Rect | null {
     const selection = this.owner.view.state.selection;
     const pos = this.owner.getPos();
     const map = tableGrid(this.owner.node);
-    if (!(selection instanceof CellSelection) || pos === undefined || !map ||
-        selection.$anchorCell.node(-1) !== this.owner.node || selection.$headCell.node(-1) !== this.owner.node)
-      return null;
-    return map.rectBetween(selection.$anchorCell.pos - pos - 1, selection.$headCell.pos - pos - 1);
+    if (pos === undefined || !map || selection.from <= pos || selection.to >= pos + this.owner.node.nodeSize) return null;
+    if (selection instanceof CellSelection) {
+      if (selection.$anchorCell.start(-1) !== pos + 1 || selection.$headCell.start(-1) !== pos + 1) return null;
+      return map.rectBetween(selection.$anchorCell.pos - pos - 1, selection.$headCell.pos - pos - 1);
+    }
+    if (!(selection instanceof TextSelection)) return null;
+    const cell = cellAround(selection.$head);
+    return cell && cell.start(-1) === pos + 1 ? map.findCell(cell.pos - pos - 1) : null;
   }
 
   /**
@@ -277,8 +357,10 @@ export class TableHandles {
     return true;
   }
 
+  /** Position live controls and their selection outline without changing logical ownership when clipped. */
   layout = (): void => {
-    if (this.owner.view.isDestroyed || !this.owner.dom.isConnected) return;
+    if (this.owner.view.isDestroyed || !this.owner.dom.isConnected || this.controls.hidden ||
+        !this.liveHandles.size && !this.selectedRect) return;
     const geometry: TableLayout = {
       outer: this.owner.dom.getBoundingClientRect(),
       port: this.owner.scrollDOM.getBoundingClientRect(),
@@ -287,23 +369,18 @@ export class TableHandles {
       columns: this.owner.rects('column'),
     };
     this.drawHandles(geometry);
-    if (this.menu && this.selectedHandle.dom.hidden) {
-      this.menu = null;
-      this.render();
-    }
     this.drawSelection(geometry);
     this.drawAddButtons(geometry);
     this.drag.updateTarget();
   };
 
-  drawHandles(geometry: TableLayout): void {
+  /** Hide only the geometry of handles whose row or column edge lies outside the viewport. */
+  private drawHandles(geometry: TableLayout): void {
     const { outer, port, table, rows, columns } = geometry;
-    for (const handle of this.handles) {
+    for (const handle of this.liveHandles.values()) {
       const row = handle.axis === 'row';
       const rect = (row ? rows : columns)[handle.index];
-      const visible = handle.selected ? !!this.selected : this.hover &&
-        !(this.selected?.axis === handle.axis && this.selected.index === handle.index);
-      handle.dom.hidden = !visible || !rect;
+      handle.dom.hidden = !rect;
       if (!rect) continue;
       if (row) {
         const center = (rect.top + rect.bottom) / 2;
@@ -319,8 +396,9 @@ export class TableHandles {
     }
   }
 
-  drawSelection(geometry: TableLayout): void {
-    const selection = this.selectionRect();
+  /** Outline a native cell selection, clipped to the horizontal scrollport. */
+  private drawSelection(geometry: TableLayout): void {
+    const selection = this.selectedRect;
     this.outline.hidden = !selection;
     if (!selection) return;
     const first = this.owner.contentDOM.rows[selection.top]?.cells[selection.left]?.getBoundingClientRect();
@@ -342,11 +420,15 @@ export class TableHandles {
     });
   }
 
-  drawAddButtons(geometry: TableLayout): void {
+  /** Show each add button when either the caret or the pointer reaches its table edge. */
+  private drawAddButtons(geometry: TableLayout): void {
     const { outer, port, table, rows, columns } = geometry;
-    const hidden = !this.hover || !!this.drag.state || !!this.menu;
-    this.addRow.hidden = hidden || this.row !== rows.length - 1;
-    this.addColumn.hidden = hidden || this.column !== columns.length - 1 || table.right > port.right + 1;
+    const hidden = !!this.drag.state || !!this.menu;
+    const lastRow = rows.length - 1;
+    const lastColumn = columns.length - 1;
+    this.addRow.hidden = hidden || this.hover?.row !== lastRow && this.activeCell?.row !== lastRow;
+    this.addColumn.hidden = hidden || this.hover?.column !== lastColumn && this.activeCell?.column !== lastColumn ||
+      table.right > port.right + 1;
     // The add affordance spans the edge, four pixels outside it. Moving
     // toward the plus must not change its target to another cell.
     const left = Math.max(table.left, port.left);
@@ -364,23 +446,35 @@ export class TableHandles {
     });
   }
 
-  fontsLoaded = (): void => this.scheduleLayout();
+  /** Font changes can move table edges without changing the document. */
+  private fontsLoaded = (): void => this.scheduleLayout();
 
+  /** Let native focus settle before releasing a mount that was kept solely by its focused button. */
+  private focusOut = (): void => {
+    queueMicrotask(() => {
+      if (this.destroyed) return;
+      this.render();
+      this.layout();
+    });
+  };
+
+  /** Expose the hovered cell's axes alongside the active cell's axes. */
   hoverMove = (event: PointerEvent): void => {
     if (event.pointerType === 'mouse' && !event.buttons) this.drag.mouseAllowed = true;
     if (this.drag.state || this.menu || event.buttons || !this.available()) return;
     const cell = (event.target as Element).closest?.('td,th') as HTMLTableCellElement | null;
     if (!cell || cell.closest('table') !== this.owner.table) return;
-    this.hover = true;
-    this.row = (cell.parentElement as HTMLTableRowElement).rowIndex;
-    this.column = cell.cellIndex;
+    this.hover = { row: (cell.parentElement as HTMLTableRowElement).rowIndex, column: cell.cellIndex };
     this.render();
     this.layout();
   };
 
+  /** Withdraw pointer-only handles, retaining controls owned by the caret, focus or an open widget. */
   hoverLeave = (): void => {
-    this.hover = false;
-    if (!this.drag.state) this.layout();
+    this.hover = null;
+    if (this.drag.state) return;
+    this.render();
+    this.layout();
   };
 
   /** Select the axis, allowing the text being left to settle before a handle acts. */
@@ -389,65 +483,78 @@ export class TableHandles {
     const map = tableGrid(this.owner.node);
     if (!this.available() || pos === undefined || !map) return false;
     const count = axis === 'row' ? map.height : map.width;
-    if (index < 0 || index >= count) return false;
+    if (!Number.isSafeInteger(index) || index < 0 || index >= count) return false;
     const row = axis === 'row' ? index : 0;
     const column = axis === 'column' ? index : 0;
     const $cell = this.owner.view.state.doc.resolve(pos + 1 + map.positionAt(row, column, this.owner.node));
+    const revision = this.revision;
     this.selected = { axis, index };
-    this.menu = this.heldAxes.has(axis) ? axis : null;
+    this.menu = this.expandedKeys.has(`${axis}-${index}`) ? axis : null;
     const selection = axis === 'row' ? CellSelection.rowSelection($cell) : CellSelection.colSelection($cell);
     this.owner.view.dispatch(this.owner.view.state.tr.setSelection(selection));
-    this.render();
-    this.layout();
-    return true;
+    return !this.destroyed && this.revision === revision;
   }
 
+  /** Activate the same button that received the press, with the selected axis's current count and position. */
   chooseAction(axis: TableHandles.Axis, index: number): void {
-    if (!this.select(axis, index)) return;
+    const key = `${axis}-${index}`;
+    const handle = this.liveHandles.get(key);
+    if (!handle || !this.select(axis, index) || this.liveHandles.get(key) !== handle) return;
     const pos = this.owner.getPos();
     const editor = this.owner.editor;
-    if (pos === undefined || !editor || editor.isDestroyed()) return;
-    const alive = () => !this.destroyed && !this.owner.view.isDestroyed && !editor.isDestroyed();
-    const run = (command: PMCommand): boolean => {
-      if (!alive()) return false;
-      const current = this.owner.getPos();
-      return current !== undefined && editor.state.runCommand(onTableAxis(current, axis, index, command));
-    };
-    editor._onDidClickTableHandle.fire({
-      pos: pos as EditorLoc,
-      rect: this.selectedHandle.dom.getBoundingClientRect(),
-      axis,
-      index,
-      align: axis === 'column' ? this.columnAlign(index) : 'default',
-      hold: () => this.holds[axis].acquire(alive),
-      insertBefore: () => run(insertTableAxis(axis, 'before')),
-      insertAfter: () => run(insertTableAxis(axis, 'after')),
-      setColumnAlign: next => {
-        if (axis !== 'column' || !alive()) return false;
-        const current = this.owner.getPos();
-        return current !== undefined && editor.state.runCommand(alignTableColumns(next, current, index));
-      },
-      delete: () => run(axis === 'row' ? deleteTableRow : deleteTableColumn),
-    });
+    const map = tableGrid(this.owner.node);
+    if (pos === undefined || !editor || editor.isDisposed() || !map) return;
+    const controlId = handle.control.id;
+    const rect = elementRect(handle.button);
+    switch (axis) {
+      case 'row':
+        editor.widgets.clickControl(Object.freeze({
+          type: 'table-row', controlId, pos: pos as EditorLoc, rect, index, count: map.height,
+        }));
+        return;
+      case 'column':
+        editor.widgets.clickControl(Object.freeze({
+          type: 'table-column', controlId, pos: pos as EditorLoc, rect, index, count: map.width, align: this.columnAlign(index),
+        }));
+        return;
+    }
+    axis satisfies never;
   }
 
-  /** Keep the axis menu marked expanded while at least one host holds that axis. */
-  private controlHold(axis: TableHandles.Axis): ControlHold {
-    return new ControlHold({
-      element: () => this.selected?.axis === axis && !this.selectedHandle.dom.hidden ? this.selectedHandle.dom : null,
-      pos: () => this.owner.getPos(),
-      held: on => {
-        if (on) this.heldAxes.add(axis);
-        else this.heldAxes.delete(axis);
-        if (this.destroyed || this.owner.view.isDestroyed) return;
-        this.menu = this.selected && this.heldAxes.has(this.selected.axis) ? this.selected.axis : null;
+  /** Bind an index to its revision. Horizontal scrolling affects the geometry anchor alone. */
+  private registerAxisControl(axis: TableHandles.Axis, index: number, button: HTMLButtonElement, revision: number): RegisteredControl {
+    const editor = this.owner.editor;
+    if (!editor) return unregisteredControl;
+    const mount = button.parentElement!;
+    const key = `${axis}-${index}`;
+    /** Resolve this exact mounted occurrence, including during synchronous editor state updates. */
+    const livePos = (): number | undefined => {
+      if (this.destroyed || this.owner.view.isDestroyed || this.revision !== revision ||
+          this.liveHandles.get(key)?.button !== button || this.controls.parentNode !== this.owner.dom ||
+          mount.parentNode !== this.controls || button.parentNode !== mount)
+        return undefined;
+      const pos = this.owner.getPos();
+      return pos !== undefined && tableStructuralRevision(this.owner.view.state, pos) === revision ? pos : undefined;
+    };
+    return editor.widgets.registerControl({
+      element: () => livePos() === undefined ? null : button,
+      anchorElement: () => mount.hidden ? null : button,
+      pos: livePos,
+      tableAxis: () => livePos() === undefined ? undefined : { axis, index },
+      setExpanded: (expanded, controlsId) => {
+        syncControlExpanded(button, expanded, controlsId);
+        if (livePos() === undefined || this.expandedKeys.has(key) === expanded) return;
+        if (expanded) this.expandedKeys.add(key);
+        else this.expandedKeys.delete(key);
+        this.menu = this.selected && this.expandedKeys.has(`${this.selected.axis}-${this.selected.index}`) ? this.selected.axis : null;
         this.render();
         this.layout();
       },
     });
   }
 
-  add(axis: TableHandles.Axis): void {
+  /** Insert beyond the last row or column after the originating selection settles. */
+  private add(axis: TableHandles.Axis): void {
     const map = tableGrid(this.owner.node);
     if (!map) return;
     const count = axis === 'row' ? map.height : map.width;
@@ -458,10 +565,12 @@ export class TableHandles {
     insertTableAxis(axis, 'after')(this.owner.view.state, this.owner.view.dispatch, this.owner.view);
   }
 
-  handleKeyDown(event: KeyboardEvent): boolean {
+  /** Route history and clipboard shortcuts from the handle that owns the selected range. */
+  private handleKeyDown(event: KeyboardEvent): boolean {
     if (this.owner.view.isDestroyed) return false;
     if (routeHistoryKey(this.owner.view, event)) return true;
-    if (event.altKey || !(event.metaKey || event.ctrlKey) || !this.selected) return false;
+    if (event.altKey || !(event.metaKey || event.ctrlKey) || !this.selected ||
+        this.handle(event) !== this.selectedHandle.button) return false;
     switch (event.key.toLowerCase()) {
       case 'v':
         // Give the browser's paste default action back to the editable DOM.
@@ -484,12 +593,14 @@ export class TableHandles {
     }
   }
 
+  /** Return the pressed axis button within this controller, or null for another target. */
   handle(event: Event): HTMLButtonElement | null {
     const button = (event.target as Element).closest?.('button[data-axis]') as HTMLButtonElement | null;
     return button && this.controls.contains(button) ? button : null;
   }
 
-  click = (event: MouseEvent): void => {
+  /** Native button activation covers keyboard and assistive technology; pointer handles activate on release. */
+  private click = (event: MouseEvent): void => {
     const button = (event.target as Element).closest('button');
     if (!button || !this.controls.contains(button) || !this.available()) return;
     const axis = button.dataset.add;
@@ -501,7 +612,10 @@ export class TableHandles {
     }
   };
 
-  handleKey = (event: KeyboardEvent): void => {
+  /** Leave composing keys to the input method and use axis arrows to move the focused target. */
+  private handleKey = (event: KeyboardEvent): void => {
+    if (event.isComposing || event.keyCode === 229 || this.owner.view.composing ||
+        compositionState(this.owner.view.state)?.isComposing) return;
     if (this.handleKeyDown(event)) {
       event.stopPropagation();
       return;
@@ -520,18 +634,20 @@ export class TableHandles {
     if (!this.select(axis, from)) return;
     const move = axis === 'row' ? moveTableRow : moveTableColumn;
     move(from, from + delta)(this.owner.view.state, this.owner.view.dispatch, this.owner.view);
-    // Focus follows ownership from the hover handle to the selected handle,
-    // even when a table edge prevents movement.
-    this.selectedHandle.dom.querySelector<HTMLButtonElement>(`button[data-axis='${axis}']`)?.focus();
+    // A successful move issues a new revision and a new button at the destination.
+    this.selectedHandle.button.focus();
   };
 
+  /** Retire the current revision and release every gesture, focus and layout listener. */
   destroy(): void {
     this.destroyed = true;
     this.releaseConnection();
+    this.retireHandles();
     this.controls.removeEventListener('pointerdown', this.drag.pointerDown, true);
     this.controls.removeEventListener('mousedown', this.drag.mouseDown, true);
     this.controls.removeEventListener('dragstart', this.drag.consume);
     this.controls.removeEventListener('keydown', this.handleKey);
+    this.controls.removeEventListener('focusout', this.focusOut);
     this.controls.removeEventListener('click', this.click);
     this.owner.dom.removeEventListener('pointermove', this.hoverMove);
     this.owner.dom.removeEventListener('pointerleave', this.hoverLeave);
@@ -539,5 +655,6 @@ export class TableHandles {
 }
 
 export namespace TableHandles {
+  /** The grid dimension addressed by one handle or add button. */
   export type Axis = 'row' | 'column';
 }

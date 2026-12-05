@@ -43,26 +43,21 @@ const defaultParser = new Parser({ target: 'editor' });
  * edit, and nothing is written for them.
  */
 export class Source {
-  private constructor(
+  constructor(
     readonly doc: Node,
     readonly properties: FileProperties,
     readonly options: unparse.Options,
-    private readonly parser: Parser,
     /** Current after every settled edit; never computed on reading. */
     readonly tree: RetainedDoc,
-    private readonly revision: object,
-    private readonly edits: readonly Transaction[],
+    private readonly parser: Parser = defaultParser,
+    private readonly revision: object = {},
+    private readonly edits: readonly Transaction[] = [],
   ) {}
-
-  static create(doc: Node, properties: FileProperties, options: unparse.Options, tree: RetainedDoc,
-    parser: Parser = defaultParser): Source {
-    return new Source(doc, properties, options, parser, tree, {}, []);
-  }
 
   /** The source of a document that has no file, written once. */
   static write(doc: Node, properties: FileProperties, options: unparse.Options,
     parser: Parser = defaultParser): Source {
-    return Source.create(doc, properties, options, sweepDocument(doc, properties, options).tree, parser);
+    return new Source(doc, properties, options, sweepDocument(doc, properties, options).tree, parser);
   }
 
   /** Whether every transaction of the edit has been swept. */
@@ -75,7 +70,7 @@ export class Source {
 
   /** Keep a document-changing transaction for the edit's settlement. */
   update(tr: Transaction): Source {
-    return tr.docChanged ? new Source(this.doc, this.properties, this.options, this.parser, this.tree, this.revision, this.edits.concat(tr))
+    return tr.docChanged ? new Source(this.doc, this.properties, this.options, this.tree, this.parser, this.revision, this.edits.concat(tr))
       : this;
   }
 
@@ -90,7 +85,7 @@ export class Source {
     }
     const doc = this.edits[this.edits.length - 1]!.doc;
     const swept = sweep(this, doc, steps, mapping);
-    return new Source(doc, this.properties, this.options, this.parser, swept.tree, swept.textChanged ? {} : this.revision, []);
+    return new Source(doc, this.properties, this.options, swept.tree, this.parser, swept.textChanged ? {} : this.revision, []);
   }
 
   /** Whether no edit between the two changed the file's text. */
@@ -103,15 +98,15 @@ export class Source {
   }
 
   /** Expensive, and for the outside only (private-docs/concepts/near-red-green.md). */
-  sourceToEditor(location: SourceLoc): EditorLoc {
+  sourceToEditor(location: SourceLoc, assoc: -1 | 1 = 1): EditorLoc {
     this.checkSettled();
-    return new SourceMap(this.tree, this.options, this.parser).sourceToEditor(location);
+    return new SourceMap(this.tree, this.options, this.parser).sourceToEditor(location, assoc);
   }
 
   /** Expensive, and for the outside only (private-docs/concepts/near-red-green.md). */
-  editorToSource(location: EditorLoc): SourceLoc {
+  editorToSource(location: EditorLoc, assoc: -1 | 1 = 1): SourceLoc {
     this.checkSettled();
-    return new SourceMap(this.tree, this.options, this.parser).editorToSource(location);
+    return new SourceMap(this.tree, this.options, this.parser).editorToSource(location, assoc);
   }
 
   private checkSettled(): void {
@@ -165,8 +160,6 @@ export function read(markdown: string, options: unparse.Options,
   parser: Parser = defaultParser): InitializedDocument {
   const file = parser.parseFile(markdown);
   return readSyntax(file.document, file.text, schema, Object.freeze({
-    byteOrderMark: file.byteOrderMark,
-    lineEnding: file.lineEnding,
     endsWithLineEnding: file.endsWithLineEnding,
   }), options, parser);
 }
@@ -209,7 +202,7 @@ class ReadContext {
     const from = syntax.firstChild?.start ?? syntax.end - syntax.trailing;
     const to = syntax.lastChild?.end ?? from;
     const tree = new RetainedDoc(this.text.slice(0, from), Sequence.of(units), this.text.slice(to));
-    const source = Source.create(doc, properties, options, tree, this.parser);
+    const source = new Source(doc, properties, options, tree, this.parser);
     return { doc, source, readings: fields };
   }
 

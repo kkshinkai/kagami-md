@@ -10,17 +10,31 @@ import type { ResolvedPos } from 'prosemirror-model';
 import { Plugin, type PluginView } from 'prosemirror-state';
 import { CellSelection, cellAround, inSameTable, tableEditing, tableEditingKey } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
+import { compositionState } from '../state/input.js';
+
+function composing(view: EditorView, event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229 || view.composing || compositionState(view.state)?.isComposing === true;
+}
 
 /** Native table input with a mouse session owned by the plugin view. */
 export function tableInput(): Plugin {
   const native = tableEditing();
+  const nativeKeyDown = native.spec.props?.handleKeyDown;
   let input: TableInput;
   return new Plugin({
     key: tableEditingKey,
     state: native.spec.state,
     props: {
       ...native.spec.props,
-      handleDOMEvents: { mousedown: (_view, event) => input.start(event) },
+      handleDOMEvents: {
+        mousedown: (_view, event) => input.start(event),
+        // Bypass ProseMirror's default key capture for a cell selection, leaving the browser default intact.
+        keydown: (view, event) => view.state.selection instanceof CellSelection && composing(view, event),
+      },
+      handleKeyDown(view, event) {
+        if (composing(view, event)) return false;
+        return nativeKeyDown ? nativeKeyDown.call(this, view, event) : false;
+      },
     },
     view: view => input = new TableInput(view),
   });

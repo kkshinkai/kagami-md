@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.0-alpha.6
+
+- Redesign the public API of `KagamiMD`, `KagamiState`, and the widgets around direct constructors, `onDidChangeContent`, pure-JSON events and commands, `KagamiWidgets`, and `@llvkagami/lifecycle` and `@llvkagami/event` (`dispose()` / `isDisposed()`).
+- Support opening Markdown links, GFM links, `[[wikilink]]` page links, and `#tag` tags on click with `click` options (`'none' | 'click' | 'mod-click'`) and `onDidClickReference`.
+- Treat `U+FEFF` at document start as an ordinary character instead of stripping a byte order mark; input `\r\n` and `\r` still normalize silently to `\n`.
+- Add boundary association (`assoc`) to `sourceToEditor` and `editorToSource` for accurate range conversion.
+- Fix location mapping and WebKit flow capsule height in YAML front matter.
+
 ## 0.0.0-alpha.5
 
 - Redesign YAML front matter around inline flow capsules, indexed block sequences, structured selection and editing, and YAML code block transfer.

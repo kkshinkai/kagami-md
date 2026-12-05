@@ -60,31 +60,19 @@ import { wikilinkFromMarkdown } from '../compile/wikilink.js';
 // caller knows of where the text stands goes in as options. What a text is read for, a plain
 // syntax tree or the editor, is its target (private-docs/design/syntax/for-the-editor.md).
 //
-// Positions are offsets into the text that was given, without a byte order mark.
+// Positions are offsets into the normalized LF text that was read.
 
 /**
- * A file read: the properties that belong to the file and not to its text, and its document.
+ * A file read: whether it ends with a line ending, the normalized LF text, and its document.
  * See private-docs/design/syntax/ranges.md and private-docs/rules/model-fidelity.md.
  */
 export interface VirtualFile {
-  /** Whether the file began with a byte order mark, which is not in the text that was read. */
-  byteOrderMark: boolean;
-  /**
-   * The line ending the file uses: CRLF when strictly more than half of its line endings are
-   * CRLF, CR when strictly more than half are CR, and LF otherwise (a tie included). Null when
-   * the file has none.
-   */
-  lineEnding: VirtualFile.LineEnding | null;
   /** Whether the last line ends with a line ending. */
   endsWithLineEnding: boolean;
-  /** The text read: the file without its byte order mark, every line ending one LF. */
+  /** The text read, with every CRLF or CR line ending normalized to one LF. */
   text: string;
   /** The document, its positions in `text`. */
   document: DocumentSyntax;
-}
-
-export namespace VirtualFile {
-  export type LineEnding = 'lineFeed' | 'carriageReturnLineFeed' | 'carriageReturn';
 }
 
 /**
@@ -218,15 +206,6 @@ function resolveGrammars(
 }
 
 /**
- * The line endings, by what each is written as.
- */
-const lineEndings: Record<string, VirtualFile.LineEnding> = {
-  '\n': 'lineFeed',
-  '\r\n': 'carriageReturnLineFeed',
-  '\r': 'carriageReturn',
-};
-
-/**
  * A compiled Markdown parser bound to one fixed dialect (`target`, `cjkFriendly`, and optional
  * syntax `extensions`). Its construct tables and compiler handlers are assembled once and reused
  * across whole-file, block-fragment, and phrasing readings.
@@ -249,20 +228,14 @@ export class Parser {
 
   /**
    * Read a whole file in one pass: its blocks and their inline content together, so that a
-   * reference finds a definition written anywhere in it. Its byte order mark and its line endings
-   * are taken off first: the text read has every line ending as one LF.
+   * reference finds a definition written anywhere in it. Any CRLF or CR line endings are
+   * normalized to LF first; U+FEFF is read as an ordinary character at every position.
    */
   parseFile(file: string): VirtualFile {
-    const byteOrderMark = file.charCodeAt(0) === 0xfe_ff;
-    const physical = byteOrderMark ? file.slice(1) : file;
-    // The line ending and the byte order mark are the file's; the text has neither
-    // (private-docs/rules/model-fidelity.md).
-    const text = physical.replace(/\r\n?/g, '\n');
+    const text = file.replace(/\r\n?/g, '\n');
 
     return {
-      byteOrderMark,
-      lineEnding: preferredLineEnding(physical),
-      endsWithLineEnding: /[\n\r]$/.test(physical),
+      endsWithLineEnding: text.endsWith('\n'),
       text,
       document: fromMarkdown(text, {
         target: this.target,
@@ -543,41 +516,4 @@ function mdastExtensions(): Array<CompileExtension> {
     // ZWSP edge mark: only file grammars emit the candidates handled here.
     edgeMarkFromMarkdown(),
   ];
-}
-
-/**
- * The line ending the file uses: CRLF or CR when strictly more than half of the
- * line endings are that kind, and LF otherwise (a tie included).
- *
- * @param text
- *   Text.
- * @returns
- *   Line ending, or nothing when there is none.
- */
-function preferredLineEnding(text: string): VirtualFile.LineEnding | null {
-  const counts = new Map<VirtualFile.LineEnding, number>();
-  const expression = /\r\n|\r|\n/g;
-  let total = 0;
-  let match = expression.exec(text);
-
-  while (match) {
-    const kind = lineEndings[match[0]]!;
-    counts.set(kind, (counts.get(kind) || 0) + 1);
-    total++;
-    match = expression.exec(text);
-  }
-
-  if (total === 0) {
-    return null;
-  }
-
-  if ((counts.get('carriageReturnLineFeed') || 0) * 2 > total) {
-    return 'carriageReturnLineFeed';
-  }
-
-  if ((counts.get('carriageReturn') || 0) * 2 > total) {
-    return 'carriageReturn';
-  }
-
-  return 'lineFeed';
 }

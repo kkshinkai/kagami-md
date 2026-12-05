@@ -5,10 +5,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { closeHistory, history, isHistoryTransaction } from 'prosemirror-history';
+import { closeHistory, history, isHistoryTransaction, redoDepth, undoDepth } from 'prosemirror-history';
 import { PluginKey, type EditorState, type Plugin, type Transaction } from 'prosemirror-state';
 
 const boundary = new PluginKey('command-history-boundary');
+
+interface HistoryOrigin {
+  readonly isUndoing: boolean;
+  readonly isRedoing: boolean;
+}
+
+const directChange: HistoryOrigin = Object.freeze({ isUndoing: false, isRedoing: false });
+const undoChange: HistoryOrigin = Object.freeze({ isUndoing: true, isRedoing: false });
+const redoChange: HistoryOrigin = Object.freeze({ isUndoing: false, isRedoing: true });
 
 /** Install native history, including the corrections that follow each document edit. */
 export function historyPlugin(): Plugin {
@@ -22,6 +31,18 @@ export function restoringHistory(transactions: readonly Transaction[]): boolean 
     const appended: Transaction | undefined = tr.getMeta('appendedTransaction');
     return appended !== undefined && isHistoryTransaction(appended);
   });
+}
+
+/** Classify whether a settled document change came from undo, redo, or an ordinary edit. */
+export function historyOrigin(
+  transactions: readonly Transaction[],
+  before: EditorState,
+  after: EditorState,
+): HistoryOrigin {
+  if (!transactions.some(isHistoryTransaction)) return directChange;
+  if (undoDepth(after) < undoDepth(before)) return undoChange;
+  if (redoDepth(after) < redoDepth(before)) return redoChange;
+  return directChange;
 }
 
 /** Start an undo event that ends after the document's corrections have run. */

@@ -1,9 +1,9 @@
 {
   "name": "kagami-md",
-  "version": "0.0.0-alpha.5",
+  "version": "0.0.0-alpha.6",
   "license": "MPL-2.0",
   "author": "Kk Shinkai <i@shinkai.moe>",
-  "homepage": "https://kkshinkai.github.io/kagami-md/",
+  "homepage": "https://kagamimd.net/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/kkshinkai/kagami-md.git"
@@ -41,6 +41,8 @@
     "@codemirror/commands": "6.8.1",
     "@codemirror/state": "6.5.2",
     "@codemirror/view": "6.38.3",
+    "@llvkagami/event": "0.0.0-alpha.2",
+    "@llvkagami/lifecycle": "0.0.0-alpha.1",
     "debug": "4.4.3",
     "gemoji": "8.1.0",
     "katex": "0.18.7",

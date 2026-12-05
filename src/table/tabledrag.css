@@ -22,39 +22,42 @@
   user-select: none;
 }
 
-.kagami-table-handle-mount,
+.kagami-table-axis-mount,
 .kagami-table-add-mount {
   position: absolute;
   z-index: 6;
 }
 
 /* Both axes use the same shape, rotated. Fill dimensions exclude the 1px border. */
-.kagami-table-handle-mount {
+.kagami-table-axis-mount {
   --handle-span: 22px;
   --handle-depth: 10px;
   --handle-radius: 6px;
 }
 
-.kagami-table-handle-mount[data-axis='row'] {
+.kagami-table-axis-mount[data-axis='row'] {
   width: 12px;
   height: var(--handle-span);
 }
 
-.kagami-table-handle-mount[data-axis='column'] {
+.kagami-table-axis-mount[data-axis='column'] {
   width: var(--handle-span);
   height: 12px;
 }
 
-.kagami-table-handle-mount > .kagami-table-drag-handle {
-  position: relative;
+.kagami-table-axis-mount > .kagami-table-drag-handle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   display: flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -65,13 +68,6 @@
   touch-action: none;
   cursor: grab;
   overflow: visible;
-}
-
-/* Fixed orientation faces share the selected mount's position, not animation
-   history. The mount switches visibility synchronously with PM selection. */
-.kagami-table-handle-mount[data-axis='row'] > [data-axis='column'],
-.kagami-table-handle-mount[data-axis='column'] > [data-axis='row'] {
-  display: none;
 }
 
 .kagami-table-drag-handle::before,
@@ -137,17 +133,17 @@
   transform: rotate(90deg) scale(.8);
 }
 
-.kagami-table-handle-mount:is(:hover, :focus-within, [data-selected='true']) .kagami-table-drag-handle::before {
+.kagami-table-axis-mount:is(:hover, :focus-within, [data-selected='true']) .kagami-table-drag-handle::before {
   border-color: var(--editor-border-color);
   box-shadow: 0 1px 2px rgb(16 24 40 / 8%);
   opacity: 1;
 }
 
-.kagami-table-handle-mount:is(:hover, :focus-within, [data-selected='true']) .kagami-table-drag-handle::after {
+.kagami-table-axis-mount:is(:hover, :focus-within, [data-selected='true']) .kagami-table-drag-handle::after {
   opacity: 0;
 }
 
-.kagami-table-handle-mount:is(:hover, :focus-within, [data-selected='true']) [data-axis='row']::before {
+.kagami-table-axis-mount:is(:hover, :focus-within, [data-selected='true']) [data-axis='row']::before {
   width: var(--handle-depth);
   height: var(--handle-span);
   left: calc(50% - 1px);
@@ -155,7 +151,7 @@
   border-radius: 0 var(--handle-radius) var(--handle-radius) 0;
 }
 
-.kagami-table-handle-mount:is(:hover, :focus-within, [data-selected='true']) [data-axis='column']::before {
+.kagami-table-axis-mount:is(:hover, :focus-within, [data-selected='true']) [data-axis='column']::before {
   width: var(--handle-span);
   height: var(--handle-depth);
   top: calc(50% - 1px);
@@ -163,22 +159,22 @@
   border-radius: 0 0 var(--handle-radius) var(--handle-radius);
 }
 
-.kagami-table-handle-mount:is(:hover, :focus-within, [data-selected='true']) [data-axis='row'] > svg {
+.kagami-table-axis-mount:is(:hover, :focus-within, [data-selected='true']) [data-axis='row'] > svg {
   opacity: 1;
   transform: translateX(calc(var(--handle-depth) / 2));
 }
 
-.kagami-table-handle-mount:is(:hover, :focus-within, [data-selected='true']) [data-axis='column'] > svg {
+.kagami-table-axis-mount:is(:hover, :focus-within, [data-selected='true']) [data-axis='column'] > svg {
   opacity: 1;
   transform: translateY(calc(var(--handle-depth) / 2)) rotate(90deg);
 }
 
-.kagami-table-handle-mount[data-selected='true'] .kagami-table-drag-handle {
+.kagami-table-axis-mount[data-selected='true'] .kagami-table-drag-handle {
   color: white;
   cursor: pointer;
 }
 
-.kagami-table-handle-mount[data-selected='true'] .kagami-table-drag-handle::before {
+.kagami-table-axis-mount[data-selected='true'] .kagami-table-drag-handle::before {
   background: var(--editor-selection-border);
   border-color: var(--editor-selection-border);
 }
@@ -193,11 +189,11 @@
   cursor: grabbing;
 }
 
-.kagami-table-drag-active .kagami-table-handle-mount:not([data-selected='true']) {
+.kagami-table-drag-active .kagami-table-axis-mount:not([data-selected='true']) {
   visibility: hidden;
 }
 
-.kagami-table-handle-mount[data-dragging='true'] {
+.kagami-table-axis-mount[data-dragging='true'] {
   z-index: 9;
 }
 
@@ -242,6 +238,7 @@
 }
 
 .kagami-table-add-mount > .kagami-table-add {
+  position: relative;
   appearance: none;
   display: flex;
   align-items: center;
@@ -258,6 +255,19 @@
   background: var(--background, var(--editor-menu-bg));
   color: var(--editor-muted-color);
   pointer-events: auto;
+}
+
+.kagami-table-add::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 100%;
+  height: 100%;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: inherit;
 }
 
 .kagami-table-add > svg {

@@ -9,11 +9,11 @@ import { isolateHistory } from '../state/history.js';
 import { isCodeLanguage } from '../syntax/index.js';
 import type { Node } from 'prosemirror-model';
 import {
-  Plugin, PluginKey, TextSelection, type Command as PMCommand, type EditorState, type PluginView,
+  NodeSelection, Plugin, PluginKey, TextSelection, type Command as PMCommand, type EditorState, type PluginView,
 } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView, type ViewMutationRecord } from 'prosemirror-view';
 import type { HighlighterCore } from 'shiki/core';
-import { ControlHold } from '../editor/hold.js';
+import { elementRect, syncControlExpanded, unregisteredControl, type RegisteredControl } from '../editor/widget.js';
 import type { EditorLoc } from '../source/index.js';
 import { update } from '../transform/transform.js';
 import { updateBlockDecorations, type decorateBlocks } from '../editor/decoration.js';
@@ -385,9 +385,10 @@ class CodeView implements BlockView {
   private readonly button: HTMLButtonElement;
   private readonly label: HTMLSpanElement;
   private readonly pre: HTMLPreElement;
-  private readonly controlHold: ControlHold;
+  private readonly control: RegisteredControl;
   private destroyed = false;
 
+  /** Mount the language control beside the editable code and bind its lifetime to this block. */
   constructor(
     private node: Node,
     readonly view: EditorView,
@@ -404,18 +405,16 @@ class CodeView implements BlockView {
     this.button = this.toolbar.appendChild(document.createElement('button'));
     this.button.type = 'button';
     this.button.className = 'code-language-button';
-    this.button.setAttribute('aria-label', 'Code block language');
     this.label = this.button.appendChild(document.createElement('span'));
     this.button.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>');
-    this.controlHold = new ControlHold({
-      element: () => this.button,
-      pos: this.getPos,
-      held: value => {
-        if (value) this.button.setAttribute('aria-expanded', 'true');
-        else this.button.removeAttribute('aria-expanded');
+    this.control = editor ? editor.widgets.registerControl({
+      element: () => (this.destroyed || this.view.isDestroyed ? null : this.button),
+      pos: () => (this.destroyed || this.view.isDestroyed ? undefined : this.getPos()),
+      setExpanded: (expanded, controlsId) => {
+        if (!this.destroyed) syncControlExpanded(this.button, expanded, controlsId);
       },
-    });
-    this.button.onclick = () => this.requestLanguageMenu();
+    }) : unregisteredControl;
+    this.button.onclick = () => this.activateLanguageControl();
     this.button.onkeydown = event => {
       if (!view.isDestroyed && routeHistoryKey(view, event)) event.stopPropagation();
     };
@@ -425,25 +424,19 @@ class CodeView implements BlockView {
     this.sync();
   }
 
-  /** Emit `_onDidClickCodeBlockLanguage` with live position, geometry, hold token, and setter. */
-  private requestLanguageMenu(): void {
+  /** Emit pure-JSON `code-block-language` click with live control ID, position, and rect. */
+  private activateLanguageControl(): void {
     const { editor, view } = this;
     if (this.destroyed || view.isDestroyed || !canRunCommand(view.state, view)) return;
     const pos = this.getPos();
-    if (!editor || editor.isDestroyed() || pos === undefined) return;
-    const alive = (): boolean => !this.destroyed && !view.isDestroyed && !editor.isDestroyed();
-    editor._onDidClickCodeBlockLanguage.fire({
+    if (!editor || editor.isDisposed() || pos === undefined) return;
+    editor.widgets.clickControl(Object.freeze({
+      type: 'code-block-language',
+      controlId: this.control.id,
       pos: pos as EditorLoc,
-      rect: this.button.getBoundingClientRect(),
+      rect: elementRect(this.button),
       language: this.language,
-      languages: codeBlockLanguages,
-      hold: () => this.controlHold.acquire(alive),
-      setLanguage: language => {
-        if (!alive()) return false;
-        const current = this.getPos();
-        return current !== undefined && editor.state.runCommand(setCodeLanguage(current, language || null));
-      },
-    });
+    }));
   }
 
   get box(): HTMLElement { return this.dom; }
@@ -461,7 +454,7 @@ class CodeView implements BlockView {
     return ['', 'text', 'txt', 'plain', 'plaintext'].includes(value.toLowerCase()) ? '' : value;
   }
 
-  /** Refresh code fence language dataset, disabled flag, and displayed language label. */
+  /** Keep the language name and the selected block's touch toolbar in sync with the editor. */
   sync(): void {
     const value: string | null = this.node.attrs.language;
     if (value) this.pre.dataset.lang = value;
@@ -470,6 +463,17 @@ class CodeView implements BlockView {
     const selected = this.language;
     const label = codeBlockLanguages.find(choice => choice.value === selected)?.label ?? selected;
     if (this.label.textContent !== label) this.label.textContent = label;
+    const accessibleLabel = `Code block language: ${label}`;
+    if (this.button.getAttribute('aria-label') !== accessibleLabel) this.button.setAttribute('aria-label', accessibleLabel);
+    const pos = this.getPos();
+    const selection = this.view.state.selection;
+    const active = this.view.editable && pos !== undefined && (selection instanceof NodeSelection
+      ? selection.from === pos : selection.from > pos && selection.to < pos + this.node.nodeSize);
+    if (active) {
+      if (this.dom.dataset.active !== 'true') this.dom.dataset.active = 'true';
+    } else {
+      delete this.dom.dataset.active;
+    }
   }
 
   /** Reuse the DOM wrapper across `codeBlock` updates so selection and code content stay intact. */
@@ -480,20 +484,22 @@ class CodeView implements BlockView {
     return true;
   }
 
-  /** Isolate button events from ProseMirror's editor surface; Undo/Redo keys route through `button.onkeydown`. */
+  /** Isolate button events from ProseMirror's editor view; Undo/Redo keys route through `button.onkeydown`. */
   stopEvent(event: Event): boolean {
     return this.button.contains(event.target as DOMNode);
   }
 
-  /** Ignore toolbar and `data-lang` attribute updates outside the editable code element. */
+  /** Ignore toolbar, touch activation and language mutations outside the editable code element. */
   ignoreMutation(mutation: ViewMutationRecord): boolean {
     return mutation.type !== 'selection' && (this.toolbar.contains(mutation.target) ||
-      mutation.type === 'attributes' && mutation.target === this.pre && mutation.attributeName === 'data-lang');
+      mutation.type === 'attributes' && mutation.target === this.pre && mutation.attributeName === 'data-lang' ||
+      mutation.type === 'attributes' && mutation.target === this.dom && mutation.attributeName === 'data-active');
   }
 
   /** Release listener callbacks and unregister this view from `codeBlockView`. */
   destroy(): void {
     this.destroyed = true;
+    this.control.dispose();
     this.remove();
     this.button.onclick = null;
     this.button.onkeydown = null;

@@ -349,7 +349,6 @@ class YAMLReader {
     const given = item.value === null ? undefined : this.one(item.value);
     const at = given ? given.start : this.start;
     const key = item.key === null ? this.nothing(at) : this.one(item.key);
-    const target = given || this.nothing(key.end);
 
     if (!flow && item.key && (isMap(item.value) || isSeq(item.value)) && !item.value.flow) {
       this.steps.push(
@@ -359,6 +358,7 @@ class YAMLReader {
 
     let whitespace = '';
     let colon = false;
+    let emptyValueOffset = key.end;
     const tokens = item.srcToken && item.srcToken.sep;
     let index = -1;
 
@@ -366,12 +366,16 @@ class YAMLReader {
       const token = tokens[index];
       if (token.type === 'map-value-ind') {
         colon = true;
+        emptyValueOffset = this.start + token.offset + token.source.length;
       } else if (colon && token.type === 'space') {
         whitespace += token.source;
+        emptyValueOffset += token.source.length;
       } else if (colon) {
         break;
       }
     }
+
+    const target = given || this.nothing(emptyValueOffset);
 
     const yamlPair = new YAMLPairSyntax();
     yamlPair.start = key.start;

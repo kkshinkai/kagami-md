@@ -14,6 +14,7 @@ import type { Attrs, MarkType, Node } from 'prosemirror-model';
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import type { KagamiMD } from '../editor/editor.js';
+import { isLinkMarkType } from '../editor/reference.js';
 import { decorateBlocks, updateBlockDecorations } from '../editor/decoration.js';
 import { observeLayout, type LayoutSubscription } from '../editor/layout.js';
 import { PluginDesc } from '../editor/plugin.js';
@@ -42,6 +43,7 @@ export interface ImageOccurrence {
   alt?: string;
   width?: number | null;
   height?: number | null;
+  linked?: boolean;
 }
 
 /** Read Markdown image occurrences from the parser's marks, including nested images. */
@@ -71,6 +73,7 @@ export function imageWidget(document: Document, occurrence: ImageOccurrence): HT
   element.contentEditable = 'false';
   element.spellcheck = false;
   element.dataset.imageWidget = 'true';
+  if (occurrence.linked) element.dataset.linked = 'true';
   if (occurrence.title) element.title = occurrence.title;
   element.addEventListener('error', () => element.classList.add('md-image-broken'));
   element.addEventListener('load', () => element.classList.remove('md-image-broken'));
@@ -137,7 +140,16 @@ export function imagePresentation(editor?: KagamiMD): Plugin<DecorationSet> {
   });
 }
 
-/** Refresh mounted images after their image providers or external URL mappings change. */
+/** Read the sorted deduplicated list of authored image destinations in the mounted view. */
+export function readImageDestinations(editor: KagamiMD): readonly string[] {
+  const view = editor.view;
+  if (!view || view.isDestroyed) return Object.freeze([]);
+  const plugin = presentationKey.get(view.state);
+  if (!plugin) return Object.freeze([]);
+  return plugin.spec.presentation(view).destinations();
+}
+
+/** Refresh mounted images after external URL mappings change. */
 export function refreshImages(editor: KagamiMD): void {
   const view = editor.view;
   const plugin = view && presentationKey.get(view.state);
@@ -251,6 +263,7 @@ function readMarkedImages(textblock: Node, start: number, types: readonly MarkTy
   const found = new Map<MarkType, Map<number, ImageOccurrence>>();
   const result: ImageOccurrence[] = [];
   textblock.forEach((child, offset) => {
+    const linked = child.marks.some(mark => isLinkMarkType(mark.type));
     for (const mark of child.marks) {
       if (!types.includes(mark.type)) continue;
       let occurrences = found.get(mark.type);
@@ -265,6 +278,7 @@ function readMarkedImages(textblock: Node, start: number, types: readonly MarkTy
         occurrences.set(mark.attrs.occurrence, occurrence);
         result.push(occurrence);
       }
+      if (linked) occurrence.linked = true;
     }
   });
   return result.filter(occurrence => occurrence.src);
@@ -287,25 +301,9 @@ function collect(node: Node, position: number, result: ImageOccurrence[]): void 
 /** A widget keeps its current position while the decoration maps through edits. */
 interface WidgetDOM extends HTMLImageElement { imageWidget?: ImageWidget }
 
-interface ResolvedImageSource {
-  readonly destination: string;
-  readonly generation: number;
-  readonly settled: boolean;
-  readonly src: string;
-}
-
-interface PendingImageLookup {
-  readonly destination: string;
-  readonly generation: number;
-  readonly controller: AbortController;
-}
-
 class ImageWidget {
   readonly dom: WidgetDOM;
   private unregister: (() => void) | null = null;
-  private resolved: ResolvedImageSource | null = null;
-  private pending: PendingImageLookup | null = null;
-  private lookupId = 0;
   private destroyed = false;
 
   constructor(readonly presentation: ImagePresentation,
@@ -331,73 +329,16 @@ class ImageWidget {
   paint(value: ImageOccurrence): void {
     this.occurrence = value;
     const dom = this.dom;
-    this.syncSource(value.src);
+    const src = this.presentation.resolveURL(value.src);
+    if (dom.getAttribute('src') !== src) dom.setAttribute('src', src);
     if (dom.title !== value.title) {
       if (value.title) dom.title = value.title;
       else dom.removeAttribute('title');
     }
     if (dom.alt !== (value.alt ?? '')) dom.alt = value.alt ?? '';
+    if (value.linked) dom.dataset.linked = 'true';
+    else delete dom.dataset.linked;
     if (!this.presentation.resizing?.active(this)) applyImageSize(dom, value.width, value.height);
-  }
-
-  abort(): void {
-    if (!this.pending) return;
-    const pending = this.pending;
-    this.pending = null;
-    pending.controller.abort();
-  }
-
-  retireStale(): void {
-    if (!this.pending) return;
-    if (!this.presentation.view.dom.contains(this.dom) ||
-        this.occurrence.src !== this.pending.destination ||
-        this.presentation.generation !== this.pending.generation) {
-      this.abort();
-    }
-  }
-
-  private syncSource(destination: string): void {
-    const generation = this.presentation.generation;
-    if (this.resolved?.destination === destination && this.resolved.generation === generation) {
-      if (this.resolved.settled && this.dom.getAttribute('src') !== this.resolved.src) {
-        this.dom.setAttribute('src', this.resolved.src);
-      }
-      return;
-    }
-    this.abort();
-    const id = ++this.lookupId;
-    const controller = new AbortController();
-    const pending: PendingImageLookup = { destination, generation, controller };
-    this.pending = pending;
-    const stale = () => controller.signal.aborted || this.destroyed || this.presentation.view.isDestroyed ||
-      (this.presentation.editor?.isDestroyed() ?? false) || this.lookupId !== id ||
-      this.presentation.generation !== generation;
-    const resolution = this.presentation.resolve(destination, controller.signal);
-    switch (resolution.kind) {
-      case 'sync':
-        if (this.pending === pending) this.pending = null;
-        if (stale()) return;
-        this.resolved = { destination, generation, settled: true, src: resolution.src };
-        if (this.dom.getAttribute('src') !== resolution.src) this.dom.setAttribute('src', resolution.src);
-        return;
-      case 'async':
-        if (stale()) {
-          if (this.pending === pending) this.pending = null;
-          controller.abort();
-          return;
-        }
-        this.resolved = { destination, generation, settled: false, src: destination };
-        if (this.dom.getAttribute('src') !== destination) this.dom.setAttribute('src', destination);
-        void resolution.promise.then(src => {
-          if (this.pending === pending) this.pending = null;
-          if (stale() || this.occurrence.src !== destination) return;
-          this.resolved = { destination, generation, settled: true, src };
-          if (!this.presentation.frozen() && this.dom.getAttribute('src') !== src) {
-            this.dom.setAttribute('src', src);
-          }
-        });
-        return;
-    }
   }
 
   attach(resizing: ImageResizing | null): void {
@@ -412,8 +353,6 @@ class ImageWidget {
 
   destroy(): void {
     this.destroyed = true;
-    this.lookupId++;
-    this.abort();
     this.attach(null);
     this.dom.removeEventListener('load', this.loaded);
     this.dom.imageWidget = undefined;
@@ -426,20 +365,33 @@ interface Gesture {
   moved: boolean;
 }
 
-type ImageResolution = { readonly kind: 'sync'; readonly src: string }
-  | { readonly kind: 'async'; readonly promise: Promise<string> };
-
-/** One native view owns the image gestures, resolver and mounted widgets it shows. */
+/** One native view owns the image gestures, resolved URLs, and mounted widgets it shows. */
 class ImagePresentation {
   resizing: ImageResizing | null = null;
   gesture: Gesture | null = null;
-  generation = 0;
   private readonly widgets = new Map<string, ImageWidget>();
   private readonly dirty = new Set<string>();
   private lastDecorations: DecorationSet | null = null;
+  private publishedDestinations: readonly string[] = Object.freeze([]);
+  private destinationsScheduled = false;
   private window: Window | null = null;
 
   constructor(readonly view: EditorView, readonly editor?: KagamiMD) {}
+
+  destinations(): readonly string[] {
+    const decorations = presentationKey.getState(this.view.state);
+    if (!decorations) return Object.freeze([]);
+    const unique = new Set<string>();
+    for (const decoration of decorations.find()) {
+      const occurrence = decoration.spec.occurrence as ImageOccurrence | undefined;
+      if (occurrence?.src) unique.add(occurrence.src);
+    }
+    return Object.freeze([...unique].sort());
+  }
+
+  resolveURL(destination: string): string {
+    return this.editor?.resolveImageURL(destination) ?? destination;
+  }
 
   update(_view: EditorView, previous: EditorState): void {
     if (previous.doc !== this.view.state.doc) this.gesture = null;
@@ -453,6 +405,7 @@ class ImagePresentation {
       }
     }
     this.lastDecorations = after;
+    this.scheduleDestinations();
     this.refresh();
   }
 
@@ -491,67 +444,6 @@ class ImagePresentation {
     this.dirty.delete(id);
   }
 
-  resolve(destination: string, signal: AbortSignal): ImageResolution {
-    const providers = this.editor?.getImageProviders() ?? [];
-    for (let index = 0; index < providers.length; index++) {
-      if (this.stopped(signal)) return { kind: 'sync', src: destination };
-      let candidate: string | null | Promise<string | null>;
-      try {
-        candidate = providers[index]!.resolveImageURL(destination, signal);
-      } catch (error) {
-        if (this.stopped(signal)) return { kind: 'sync', src: destination };
-        this.report(error, signal);
-        continue;
-      }
-      if (this.stopped(signal)) return { kind: 'sync', src: destination };
-      if (candidate === null) continue;
-      if (typeof candidate === 'string') return { kind: 'sync', src: candidate };
-      return { kind: 'async', promise: this.resolveAsync(destination, providers, index, candidate, signal) };
-    }
-    return { kind: 'sync', src: destination };
-  }
-
-  private async resolveAsync(
-    destination: string,
-    providers: readonly KagamiMD.ImageProvider[],
-    startIndex: number,
-    firstPromise: Promise<string | null>,
-    signal: AbortSignal,
-  ): Promise<string> {
-    try {
-      const first = await firstPromise;
-      if (this.stopped(signal)) return destination;
-      if (typeof first === 'string') return first;
-    } catch (error) {
-      if (this.stopped(signal)) return destination;
-      this.report(error, signal);
-    }
-    for (let index = startIndex + 1; index < providers.length; index++) {
-      if (this.stopped(signal)) return destination;
-      try {
-        const next = await providers[index]!.resolveImageURL(destination, signal);
-        if (this.stopped(signal)) return destination;
-        if (typeof next === 'string') return next;
-      } catch (error) {
-        if (this.stopped(signal)) return destination;
-        this.report(error, signal);
-      }
-    }
-    return destination;
-  }
-
-  private stopped(signal: AbortSignal): boolean {
-    return signal.aborted || this.view.isDestroyed || (this.editor?.isDestroyed() ?? false);
-  }
-
-  private report(error: unknown, signal?: AbortSignal): void {
-    const view = this.view;
-    const editor = this.editor;
-    queueMicrotask(() => {
-      if (!signal?.aborted && !view.isDestroyed && editor && !editor.isDestroyed()) editor._onDidError.fire(error);
-    });
-  }
-
   frozen(): boolean {
     const view = this.view;
     const pointer = normalizationKey.getState(view.state);
@@ -559,16 +451,12 @@ class ImagePresentation {
       compositionState(view.state)?.isComposing);
   }
 
-  refresh(providersChanged = false): void {
+  refresh(urlsChanged = false): void {
     if (this.view.isDestroyed) return;
-    if (providersChanged) {
-      this.generation++;
-      for (const [id, widget] of this.widgets) {
+    if (urlsChanged) {
+      for (const id of this.widgets.keys()) {
         this.dirty.add(id);
-        widget.retireStale();
       }
-    } else {
-      for (const id of this.dirty) this.widgets.get(id)?.retireStale();
     }
     if (this.window !== this.view.dom.ownerDocument.defaultView) {
       this.connect();
@@ -596,7 +484,21 @@ class ImagePresentation {
     this.window.addEventListener('mousemove', this.move);
     this.window.addEventListener('pointercancel', this.cancel);
     this.window.addEventListener('blur', this.cancel);
+    this.publishedDestinations = this.destinations();
     this.refresh();
+  }
+
+  private scheduleDestinations(): void {
+    if (this.destinationsScheduled || !this.editor || this.editor.isDisposed()) return;
+    this.destinationsScheduled = true;
+    queueMicrotask(() => {
+      this.destinationsScheduled = false;
+      if (this.view.isDestroyed || !this.editor || this.editor.isDisposed()) return;
+      const next = this.destinations();
+      if (sameStringList(this.publishedDestinations, next)) return;
+      this.publishedDestinations = next;
+      this.editor._onDidChangeImageDestinations.fire(next);
+    });
   }
 
   private disconnect(): void {
@@ -668,6 +570,14 @@ class ImagePresentation {
     for (const widget of this.widgets.values()) widget.destroy();
     this.widgets.clear();
   }
+}
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index++) {
+    if (a[index] !== b[index]) return false;
+  }
+  return true;
 }
 
 function interactive(view: EditorView): boolean {

@@ -17,6 +17,7 @@ import {
 } from '../syntax/index.js';
 import type { Node, NodeType, Schema } from 'prosemirror-model';
 import type { CodeSpelling, HeadingSpelling, NodeSpelling } from '../types/schema.js';
+import { yamlScalarPieces } from './scalar.js';
 
 /** The block and field nodes represented by editor nodes. */
 export type Relabeled = BlockSyntax | DocumentSyntax | FrontMatterSyntax |
@@ -109,6 +110,12 @@ export class Correspondence {
     return sourcePieces(this.syntax);
   }
 
+  /** The field's source pieces mapped against the unit text `text`, including decoded YAML scalars. */
+  piecesIn(text: string): readonly SourcePiece[] | undefined {
+    if (this.emptyAt !== null) return [{ start: this.emptyAt, end: this.emptyAt, length: 0 }];
+    return sourcePieces(this.syntax, text);
+  }
+
   /** The reading of each editor child, in editor order. */
   children(node: Node): Correspondence[] {
     if (this.emptyAt !== null || node.isTextblock) return [];
@@ -139,16 +146,19 @@ export class Correspondence {
   }
 }
 
-/** A field's source ranges; decoded YAML has none unless decoding kept its length. */
-export function sourcePieces(field: Syntax): readonly SourcePiece[] | undefined {
+/** A field's source ranges; decoded YAML scalars need `text` unless plain without line folding. */
+export function sourcePieces(field: Syntax, text?: string): readonly SourcePiece[] | undefined {
   if (field instanceof TextBlockSyntax || field instanceof InlineFieldClauseSyntax ||
       field instanceof StringFieldClauseSyntax)
     return frontierPieces(field.frontier, field.contentStart);
   if (field instanceof HTMLTagBlockSyntax) return frontierPieces(field.tag.frontier, field.tag.start);
   if (field instanceof LiteralBlockSyntax || field instanceof RawFrontMatterSyntax)
     return [{ start: field.contentStart, end: field.contentEnd, length: field.content.length }];
-  if (field instanceof YAMLScalarSyntax && field.end - field.start === field.content.length)
-    return [{ start: field.start, end: field.end, length: field.content.length }];
+  if (field instanceof YAMLScalarSyntax) {
+    if (field.spelling.style === 'plain' && field.end - field.start === field.content.length)
+      return [{ start: field.start, end: field.end, length: field.content.length }];
+    if (text !== undefined) return yamlScalarPieces(field, text);
+  }
   return undefined;
 }
 

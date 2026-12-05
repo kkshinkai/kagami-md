@@ -1,72 +1,55 @@
-# kagami-md
+# KagamiMD
 
-Kagami is a Markdown editor built on ProseMirror. Blocks are structured editor
-nodes; inline content remains editable Markdown source. Its parser is a fork of
-micromark.
+KagamiMD is an open-source JavaScript library providing a block-based, live-preview Markdown editor component for the web, built on [ProseMirror](https://prosemirror.net/) and [CodeMirror](https://codemirror.net/). Block structure is edited as a tree while inline content stays plain Markdown source, with delimiters that collapse into live-formatted text and expand in place when the cursor moves inside. Untouched blocks keep their original spelling.
 
-Try it in the [playground](https://kkshinkai.github.io/kagami-md/).
+Visit the [website](https://kagamimd.net/), read the [documentation](https://kagamimd.net/docs/), or try it in the [playground](https://kagamimd.net/try/).
 
 ## Install
+
+Pre-release builds are published on npm under the `alpha` tag:
 
 ```sh
 npm install kagami-md@alpha
 ```
 
-Kagami is not ready to be used. Releases are `0.0.0-alpha.N`, published under the `alpha` tag.
+KagamiMD is currently in early alpha and not yet ready for production use. Pin an exact version if you use it. Public interfaces remain unstable and may lack needed extension points. Projects that depend on KagamiMD should fork the repository and maintain a vendored copy.
 
 ## Use
 
 ```ts
-import { KagamiMD } from 'kagami-md';
+import { KagamiMD, KagamiWidgets } from 'kagami-md';
 import 'kagami-md/styles.css';
 
-const editor = KagamiMD.create({ parent: document.body, doc: '# Hello\n' });
-editor.onDidUpdate(update => {
-  if (update.docChanged) console.log(update.state.getMarkdown());
+const parent = document.getElementById('editor')!;
+const editor = new KagamiMD(parent, {
+  markdown: '# Hello, KagamiMD!\n\nWrite **Markdown** here.\n',
+});
+const widgets = new KagamiWidgets(editor);
+
+editor.onDidChangeContent(() => {
+  console.log(editor.getMarkdown());
 });
 ```
 
-The package has one entry point, `kagami-md`, and one stylesheet,
-`kagami-md/styles.css`. Release the editor with `editor.destroy()`.
+The `'kagami-md'` package provides the `KagamiMD` view component, the `KagamiState` document model, JSON-serializable commands and events, optional reference widgets, and the lifecycle and event primitives from `@llvkagami/lifecycle` and `@llvkagami/event`. A single stylesheet, `'kagami-md/styles.css'`, supplies the styles for the editor and its widgets. `KagamiWidgets` wires the included menus, code-block language picker, and inline completions out of the box, while custom UI layers can subscribe directly to the editor's events and commands. Call `widgets.dispose()` and `editor.dispose()` on teardown.
 
-Text selections use the browser's native highlight by default. Pass
-`drawnSelection: true` to `KagamiMD.create` to draw them with Kagami instead.
-This option does not affect block selection rendering. The caller chooses the
-behavior; the library does not detect the platform.
+See [Quick start](https://kagamimd.net/docs/quick-start/) and the [System guide](https://kagamimd.net/docs/guide/) for details.
+
+## Repository
+
+Only the library source code is published in this repository, while the website, test suites, and internal design documents remain private. Bug reports are welcome on the [issue tracker](https://github.com/kkshinkai/kagami-md/issues), but pull requests are not accepted.
 
 ## License
 
-kagami-md is licensed under the [Mozilla Public License 2.0](LICENSE).
+KagamiMD is licensed under the [Mozilla Public License 2.0](LICENSE).
 
-The MPL is a file-level copyleft license. You may use kagami-md in any project,
-open or proprietary. If you distribute a modified version of one of its files,
-that file stays under the MPL and its source must be made available. Your own
-files are not affected.
+The MPL is a file-level copyleft license. KagamiMD may be used in open-source or proprietary projects. If a modified version of one of its files is distributed, that file stays under the MPL and its source must be made available, while other files in the application are unaffected.
 
-Some files are derived from other projects and keep their notices. Each file's
-header names its copyright holders and licenses in
-[SPDX](https://spdx.dev) form, and the license texts are in
-[LICENSES](LICENSES):
+Some files are derived from other projects and keep their notices. Each file header names its copyright holders and licenses in [SPDX](https://spdx.dev/) form, and the license texts are in [LICENSES](LICENSES):
 
-- the parser, from [micromark](https://github.com/micromark/micromark), its
-  extensions and the `mdast-util-*` modules, by Titus Wormer (MIT), with CJK
-  rules from [markdown-cjk-friendly](https://github.com/tats-u/markdown-cjk-friendly)
-  by Tatsunori Uchino (MIT);
-- character tables generated from the
-  [Unicode Character Database](https://www.unicode.org/ucd/) (Unicode License
-  v3) and [get-east-asian-width](https://github.com/sindresorhus/get-east-asian-width)
-  by Sindre Sorhus (MIT);
-- the event library, from [Visual Studio Code](https://github.com/microsoft/vscode)
-  by Microsoft (MIT);
-- part of the paste handling, from
-  [prosemirror-view](https://github.com/ProseMirror/prosemirror-view) by Marijn
-  Haverbeke (MIT);
-- mobile platform detection in the playground, from
-  [Wordgard](https://code.haverbeke.berlin/wordgard/wordgard) by Marijn
-  Haverbeke (MIT);
-- the icons, from [Lucide](https://lucide.dev) (ISC) and Feather (MIT).
+- The parser, derived from [micromark](https://github.com/micromark/micromark), its extensions, and the `mdast-util-*` modules by Titus Wormer (MIT), with CJK rules from [markdown-cjk-friendly](https://github.com/tats-u/markdown-cjk-friendly) by Tatsunori Uchino (MIT).
+- Character tables generated from the [Unicode Character Database](https://www.unicode.org/ucd/) (Unicode License v3) and [get-east-asian-width](https://github.com/sindresorhus/get-east-asian-width) by Sindre Sorhus (MIT).
+- Part of the paste handling, derived from [prosemirror-view](https://github.com/ProseMirror/prosemirror-view) by Marijn Haverbeke (MIT).
+- Icons derived from [Lucide](https://lucide.dev/) (ISC) and Feather (MIT).
 
-The built package bundles `prosemirror-view`, `prosemirror-history` and
-`prosemirror-tables`, with patches in [patches](patches), and its stylesheet
-includes KaTeX. Their licenses are listed in
-`dist/THIRD-PARTY-LICENSES.md`.
+The built package bundles `prosemirror-view`, `prosemirror-history`, and `prosemirror-tables`, with patches in [patches](patches), and its stylesheet includes KaTeX. Their licenses are listed in `dist/THIRD-PARTY-LICENSES.md`.

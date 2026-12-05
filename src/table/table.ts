@@ -7,7 +7,7 @@
 
 import { TableSyntax } from '../syntax/index.js';
 import { Fragment, Slice, type Node } from 'prosemirror-model';
-import { Plugin, TextSelection, type Command as PMCommand, type EditorState, type Transaction } from 'prosemirror-state';
+import { EditorState, Plugin, TextSelection, type Command as PMCommand, type Transaction } from 'prosemirror-state';
 import * as pm from 'prosemirror-tables';
 import type { KagamiMD } from '../editor/editor.js';
 import { readingShapes } from '../transform/reading.js';
@@ -21,14 +21,15 @@ import { mapTextSelection } from '../state/selection.js';
 import { phrasingKey, type PhrasingUpdate } from '../state/correction.js';
 import { tableHistory } from './history.js';
 import { tableCorrection } from './correct.js';
-import { tableAlignment, tableView } from './tableview.js';
+import { tableAlignment, tableNodeViews, tableView } from './tableview.js';
 import { tableInput } from './tableinput.js';
 import { PluginDesc } from '../editor/plugin.js';
 
 /** Install table corrections, selection and edge interaction. */
 export function tables(): PluginDesc[] {
   return [
-    PluginDesc.view(tableView),
+    PluginDesc.viewState(tableView),
+    PluginDesc.view(tableNodeViews),
     PluginDesc.viewState(tableAlignment),
     PluginDesc.state(() => new Plugin({ appendTransaction: pm.tableEditing().spec.appendTransaction })),
     PluginDesc.viewState(tableInput),
@@ -109,9 +110,10 @@ export function alignTableColumns(
   const value = align === 'default' ? null : align;
   return tableHistory((state, dispatch) => {
     if (pos !== undefined && column !== undefined) {
+      if (!Number.isSafeInteger(pos) || pos < 0 || pos >= state.doc.content.size) return false;
       const table = state.doc.nodeAt(pos);
       const map = tableGrid(table);
-      if (!table || !map || !Number.isInteger(column) || column < 0 || column >= map.width) return false;
+      if (!table || !map || !Number.isSafeInteger(column) || column < 0 || column >= map.width) return false;
       if (!dispatch) return true;
       const alignments = [...table.attrs.alignments];
       alignments[column] = value;
@@ -140,21 +142,30 @@ export function onTableAxis(
   command: PMCommand,
 ): PMCommand {
   return (state, dispatch, view) => {
+    if (!Number.isSafeInteger(pos) || pos < 0 || pos >= state.doc.content.size) return false;
     const table = state.doc.nodeAt(pos);
     const map = tableGrid(table);
     if (!table || !map) return false;
     const count = axis === 'row' ? map.height : map.width;
-    if (!Number.isInteger(index) || index < 0 || index >= count) return false;
+    if (!Number.isSafeInteger(index) || index < 0 || index >= count) return false;
     const row = axis === 'row' ? index : 0;
     const column = axis === 'column' ? index : 0;
     const cell = state.doc.resolve(pos + 1 + map.positionAt(row, column, table));
     const selection = axis === 'row' ? pm.CellSelection.rowSelection(cell) : pm.CellSelection.colSelection(cell);
-    if (state.selection.eq(selection)) return command(state, dispatch, view);
-    const targeted = state.apply(state.tr.setSelection(selection).setMeta('addToHistory', false));
-    return command(targeted, dispatch && (tr => {
-      if (!tr.selectionSet) tr.setSelection(tr.selection);
-      dispatch(tr);
-    }), view);
+    // Native table commands read the grid and selection. Settling editor plugins here could edit
+    // the field being left and make the command's transaction start from an uncommitted document.
+    const targeted = state.selection.eq(selection) ? state : EditorState.create({ doc: state.doc, selection });
+    if (!dispatch) return command(targeted, undefined, view);
+    let transaction: Transaction | undefined;
+    const handled = command(targeted, tr => {
+      transaction = tr;
+    }, view);
+    if (!handled) return false;
+    if (transaction) {
+      if (targeted !== state && !transaction.selectionSet) transaction.setSelection(transaction.selection);
+      dispatch(transaction);
+    }
+    return true;
   };
 }
 
@@ -376,11 +387,13 @@ function changeColumns(command: PMCommand, operation: 'before' | 'after' | 'dele
   }), view);
 }
 
+/** Only distinct, existing integer slots in the selected table can exchange axis order. */
 function canMove(state: EditorState, axis: 'row' | 'column', from: number, to: number): boolean {
-  if (!pm.isInTable(state) || from === to) return false;
+  if (!pm.isInTable(state)) return false;
   const { map } = pm.selectedRect(state);
   const count = axis === 'row' ? map.height : map.width;
-  return Number.isInteger(from) && from >= 0 && from < count && Number.isInteger(to) && to >= 0 && to < count;
+  return Number.isSafeInteger(from) && from >= 0 && from < count &&
+    Number.isSafeInteger(to) && to >= 0 && to < count && from !== to;
 }
 
 function selectMovedAxis(tr: Transaction): Transaction {

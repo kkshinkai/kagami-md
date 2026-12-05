@@ -101,7 +101,7 @@ function tokenizeConfirmed(this: TokenizeContext, effects: Effects, ok: State, n
 
 /**
  * Recognize the front matter at the start of `source`, without reading what
- * is between its fences. Positions include a byte order mark.
+ * is between its fences.
  *
  * @param source
  *   Text.
@@ -378,15 +378,13 @@ function readConstruct(
   constructs: ConstructRecord,
   type: 'frontmatter' | 'frontmatterFence'
 ): FrontmatterMatch | null {
-  const bom = source.charCodeAt(0) === 0xfe_ff ? 1 : 0;
-
-  if (!constructs[source.charCodeAt(bom)]) {
+  if (!constructs[source.charCodeAt(0)]) {
     return null;
   }
 
   const initial: InitialConstruct = { tokenize: initialize };
   const events: Array<Event> = createTokenizer(parse(), initial, undefined).write(
-    preprocess()(source, 'utf8', true)
+    preprocess({ atDocumentStart: false })(source, 'utf8', true)
   );
   let index = -1;
 
@@ -394,10 +392,10 @@ function readConstruct(
     const token = events[index]![1];
 
     if (events[index]![0] === 'enter' && token.type === type) {
-      const from = token.start.offset + bom;
+      const from = token.start.offset;
       return {
         from,
-        to: token.end.offset + bom,
+        to: token.end.offset,
         marker: source.charCodeAt(from) === codes.dash ? '---' : '+++',
       };
     }

@@ -9,8 +9,9 @@ export { KagamiMD } from './editor/editor.js';
 export { KagamiState } from './state/state.js';
 export type { EditorLoc, SourceLoc } from './source/index.js';
 
-// The editor's events and registrations, and a store a host releases its registrations with.
-export { Destroyable, DestroyableStore, Emitter, type Event, type IDestroyable } from './event/index.js';
+// Lifecycle and synchronous event primitives.
+export * from '@llvkagami/lifecycle';
+export * from '@llvkagami/event';
 
-// The demonstration controls.
-export { Menu, List, Picker, Popup, CompletionList, createIcon, calloutIcons, valueTypeIcons, icons } from './ui/index.js';
+// The demonstration widgets and standard widget aggregator.
+export { KagamiWidgets, Menu, List, Picker, Popup, CompletionList, createIcon, calloutIcons, frontmatterValueTypeIcons, icons } from './widget/index.js';

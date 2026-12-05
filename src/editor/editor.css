@@ -228,13 +228,13 @@
   position: relative;
   order: -1;
   display: inline-flex;
-  flex: 0 0 20px;
+  flex: 0 0 24px;
   align-items: center;
   justify-content: center;
   align-self: start;
-  width: 20px;
-  height: 20px;
-  margin-block: calc(4px + (1lh - 20px) / 2);
+  width: 24px;
+  height: 24px;
+  margin-block: calc(4px + (1lh - 24px) / 2);
   border-radius: 4px;
   user-select: none;
 }
@@ -259,7 +259,7 @@
 }
 
 .markdown-editor .ProseMirror .md-callout-type-control:hover {
-  background: color-mix(in srgb, var(--callout-color) 9%, transparent);
+  background: var(--editor-table-header-bg);
 }
 
 .markdown-editor .ProseMirror .md-callout-type-control:has(:focus-visible) {
@@ -483,7 +483,7 @@
 /* The wrapper scrolls; table cells retain native table layout and ProseMirror hit testing. */
 
 .markdown-editor .ProseMirror .tableWrapper {
-  /* Align the table surface with text; reserve the 12px add-column control and
+  /* Align the table frame with text; reserve the 12px add-column control and
      its 4px gap independently of the shared block inset. */
   max-width: calc(100% - 2 * var(--editor-block-padding-inline, 4px) - 16px);
   margin: 0 var(--editor-block-padding-inline, 4px);
@@ -743,6 +743,14 @@
   .md-shortcut-reference-link, .md-autolink, .md-literal-autolink):hover,
 .markdown-editor .ProseMirror .md-wikilink:hover {
   text-decoration-color: currentColor;
+}
+
+.markdown-editor[data-link-pointer="true"] .ProseMirror :is(.md-inline-link, .md-full-reference-link,
+  .md-collapsed-reference-link, .md-shortcut-reference-link, .md-autolink, .md-literal-autolink),
+.markdown-editor[data-link-pointer="true"] .ProseMirror img[data-image-widget="true"][data-linked="true"],
+.markdown-editor[data-wikilink-pointer="true"] .ProseMirror .md-wikilink,
+.markdown-editor[data-tag-pointer="true"] .ProseMirror .md-tag {
+  cursor: pointer;
 }
 
 .markdown-editor .ProseMirror :is(.md-inline-image, .md-full-reference-image,
@@ -1136,7 +1144,7 @@
 
 /* Structured pointer selections paint their own ranges. The browser may still retain or
    extend the preceding native text range while PM defers selectionToDOM for a mouse drag.
-   Disable that native surface for the owned gesture, without changing any content geometry. */
+   Disable native selection and caret painting for the owned gesture, without changing any content geometry. */
 
 .markdown-editor .ProseMirror[data-pointer-selection='model'] {
   user-select: none;
@@ -1174,7 +1182,7 @@
   cursor: default;
 }
 
-:where(.markdown-editor) :where(.code-language-button, .callout-type-button, .frontmatter-type-button,
+:where(.markdown-editor) :where(.code-language-button, .frontmatter-type-button,
   .frontmatter-add-button, .frontmatter-header button):focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--editor-focus-color) 28%, transparent);
@@ -1186,10 +1194,16 @@
 }
 
 .callout-type-button {
-  width: 20px;
-  height: 20px;
-  padding: 2px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 4px;
   color: var(--callout-color);
+}
+
+.callout-type-button:focus-visible {
+  outline: none;
 }
 
 .callout-type-button > svg {

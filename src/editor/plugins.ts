@@ -12,7 +12,7 @@ import { historyPlugin } from '../state/history.js';
 import { parserPlugin } from '../state/parser.js';
 import { trailingWhitespace } from '../state/trailingwhitespace.js';
 import { blockPreview } from '../schema/blockpreview.js';
-import { callout, calloutCompletionSource } from '../schema/callout.js';
+import { callout, calloutTriggerSource } from '../schema/callout.js';
 import { codeBlock } from '../schema/code.js';
 import { codeSpan } from '../schema/codespan.js';
 import { frontmatter } from '../schema/frontmatter.js';
@@ -24,34 +24,33 @@ import { link } from '../schema/link.js';
 import { list } from '../schema/list.js';
 import { mark } from '../schema/mark.js';
 import { math } from '../schema/math.js';
-import { tag, tagCompletionSource } from '../schema/tag.js';
-import { wikilinkCompletionSource } from '../schema/wikilink.js';
+import { tag, tagTriggerSource } from '../schema/tag.js';
+import { wikilinkTriggerSource } from '../schema/wikilink.js';
 import { tables } from '../table/table.js';
 import { tablePaste } from '../table/tablepaste.js';
 import { blockDrag } from './blockdrag.js';
 import { blockView } from './blockview.js';
 import { clipboard } from './clipboard.js';
-import { completion, type CompletionSource } from './completion.js';
 import { drawSelection } from './drawselection.js';
 import { input } from './input.js';
 import { layout } from './layout.js';
-import type { KagamiMD } from './editor.js';
 import type { KagamiState } from '../state/state.js';
 import { PluginDesc, PluginRank, type CompiledPlugins } from './plugin.js';
 import { reveal } from './reveal.js';
+import type { TriggerPrompt, TriggerSource } from './trigger.js';
 
 /** Compile the editor's document, view-state, and view plugins for the given state options. */
 export function compilePlugins(spec: KagamiState.Spec = {}): CompiledPlugins {
-  const sources: CompletionSource<KagamiMD.CompletionCandidate>[] = [];
+  const sources: TriggerSource<TriggerPrompt>[] = [];
   const tagPlugins: PluginDesc[] = [];
   if (spec.tag != null) {
-    sources.push(tagCompletionSource);
+    sources.push(tagTriggerSource);
     tagPlugins.push(...tag());
   }
   if (spec.wikilink != null) {
-    sources.push(wikilinkCompletionSource);
+    sources.push(wikilinkTriggerSource);
   }
-  sources.push(calloutCompletionSource);
+  sources.push(calloutTriggerSource);
   return PluginDesc.compile([
     PluginDesc.state(Source.plugin, PluginRank.Highest),
     PluginDesc.state(state => parserPlugin(state?.parser), PluginRank.Highest),
@@ -63,10 +62,12 @@ export function compilePlugins(spec: KagamiState.Spec = {}): CompiledPlugins {
     PluginDesc.state(trailingWhitespace),
     PluginDesc.state(correction),
     ...input(),
+    PluginDesc.view(editor => editor ? editor.references.plugin() : null),
+    PluginDesc.view(editor => editor ? editor.widgets.plugin() : null),
     ...list(),
     PluginDesc.viewState(() => blockDrag(blockPreview)),
     ...callout(),
-    PluginDesc.viewState(editor => completion(sources, editor)),
+    PluginDesc.viewState(editor => editor ? editor.triggers.plugin(sources) : null),
     PluginDesc.viewState(() => clipboard({ paste: [tablePaste] })),
     PluginDesc.viewState(reveal),
     ...tagPlugins,

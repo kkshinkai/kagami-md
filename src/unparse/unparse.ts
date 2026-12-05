@@ -165,14 +165,22 @@ function emptyParagraph(node: Node, options: unparse.Options): boolean {
  * stretches at the ends are looked at. Under the other options no child is kept this way.
  */
 export class KeptChildren {
-  private constructor(readonly first: number, readonly last: number) {}
+  readonly first: number;
+  readonly last: number;
 
-  static of(parent: Node, options: unparse.Options): KeptChildren {
+  constructor(parent: Node, options: unparse.Options) {
     const { keepEmptyParagraph } = options;
-    if (keepEmptyParagraph === 'remove-all' || keepEmptyParagraph === 'keep-all-with-zwsp')
-      return new KeptChildren(-1, -1);
+    if (keepEmptyParagraph === 'remove-all' || keepEmptyParagraph === 'keep-all-with-zwsp') {
+      this.first = -1;
+      this.last = -1;
+      return;
+    }
     const nonFinal = keepEmptyParagraph === 'keep-non-final-with-zwsp';
-    if (nonFinal && parent.type !== schema.nodes.document) return new KeptChildren(-1, parent.childCount);
+    if (nonFinal && parent.type !== schema.nodes.document) {
+      this.first = -1;
+      this.last = parent.childCount;
+      return;
+    }
     const edge = (index: number) => {
       const child = parent.child(index);
       return !child.type.isInGroup('block') || emptyParagraph(child, options);
@@ -181,7 +189,8 @@ export class KeptChildren {
     let last = parent.childCount - 1;
     while (!nonFinal && first <= last && edge(first)) first++;
     while (last >= first && edge(last)) last--;
-    return new KeptChildren(nonFinal ? -1 : first, last);
+    this.first = nonFinal ? -1 : first;
+    this.last = last;
   }
 
   has(index: number): boolean { return index > this.first && index < this.last; }
@@ -189,7 +198,7 @@ export class KeptChildren {
 
 /** The indices of the children of `parent`, from `from` on, that writing does not leave out. */
 export function writtenChildren(parent: Node, from: number, options: unparse.Options): number[] {
-  const kept = KeptChildren.of(parent, options);
+  const kept = new KeptChildren(parent, options);
   const indices: number[] = [];
   for (let index = from; index < parent.childCount; index++)
     if (!dropsChild(parent, index, kept.has(index), indices.length > 0, options)) indices.push(index);

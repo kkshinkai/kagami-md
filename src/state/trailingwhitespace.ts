@@ -55,7 +55,7 @@ export function correctTrailingWhitespace(tr: Transaction, fields: CorrectionFie
   return settled;
 }
 
-/** Whether detaching an unfocused surface still has an active text to settle. */
+/** Whether detaching an unfocused view still has an active text to settle. */
 export function pendingTrailingWhitespace(position: ResolvedPos): boolean {
   return terminalWhitespace(position.parent) > 0;
 }

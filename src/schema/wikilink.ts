@@ -5,72 +5,102 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { WikilinkSyntax } from '../syntax/index.js';
-import {
-  queryCompletionProviders,
-  type CompletionActions,
-  type CompletionPrompt,
-  type CompletionSnapshot,
-  type CompletionSource,
-} from '../editor/completion.js';
-import type { KagamiMD } from '../editor/editor.js';
+import { BackslashEscapeSyntax, TriviaTokenSyntax, WikiEmbedSyntax, WikilinkSyntax, type Syntax } from '../syntax/index.js';
+import { triggerRange, type TriggerPrompt, type TriggerSource } from '../editor/trigger.js';
 import { CompletionField } from './completionfield.js';
 
-export interface WikilinkPrompt extends CompletionPrompt {
+/** A target completion retains the original embed marker, alias, size and table delimiter spelling. */
+export interface WikilinkPrompt extends TriggerPrompt {
+  readonly embed: boolean;
   readonly alias: string | null;
+  readonly size: string | null;
+  readonly tableEscape: string;
 }
 
-/** A page target is completed while the user's alias stays in the prompt. */
-export const wikilinkCompletionSource: CompletionSource<KagamiMD.CompletionCandidate, WikilinkPrompt> = {
-  kind: 'wikilink',
+/** Find the parsed link or embed with the opening marker owned by this prompt. */
+function findWikilink(syntax: readonly Syntax[], from: number, embed: boolean): WikilinkSyntax | WikiEmbedSyntax | undefined {
+  return syntax.find((token): token is WikilinkSyntax | WikiEmbedSyntax => token.start === from &&
+    (embed ? token instanceof WikiEmbedSyntax : token instanceof WikilinkSyntax));
+}
+
+/** The cell's escape before an alias delimiter belongs to the table, outside the destination. */
+function tablePipeEscape(link: WikilinkSyntax | WikiEmbedSyntax) {
+  const last = link.target.children.at(-1);
+  return last instanceof TriviaTokenSyntax && last.type === 'tablePipeEscape' ? last : null;
+}
+
+/** Complete the target while retaining the suffix exactly as the parser divided it. */
+export const wikilinkTriggerSource: TriggerSource<WikilinkPrompt> = {
+  type: 'wikilink',
+  /** Recognize a target at the caret, including an unfinished opening frame on this line. */
   match(state) {
     const field = CompletionField.read(state);
     if (!field) return null;
     const before = field.source.slice(0, field.caret);
-    const from = before.lastIndexOf('[[');
+    const bracketsFrom = before.lastIndexOf('[[');
+    if (bracketsFrom < 0) return null;
+    const hasBang = bracketsFrom > 0 && before[bracketsFrom - 1] === '!';
+    const embed = hasBang && field.starts(bracketsFrom - 1) &&
+      !field.syntax.some(token => token instanceof BackslashEscapeSyntax && token.end === bracketsFrom);
+    const from = embed ? bracketsFrom - 1 : bracketsFrom;
+    const openerLength = embed ? 3 : 2;
     if (!field.starts(from)) return null;
-    const link = field.syntax.find(token => token instanceof WikilinkSyntax && token.start === from);
-    if (!(link instanceof WikilinkSyntax) && from < before.lastIndexOf('#')) return null;
-    const queryFrom = from + 2;
-    const query = field.source.slice(queryFrom, field.caret);
-    if (link instanceof WikilinkSyntax) {
-      if (field.caret > (link.aliasDelimiter?.start ?? link.closingBrackets.start)) return null;
+    const link = findWikilink(field.syntax, from, embed);
+    if (link) {
+      const escape = tablePipeEscape(link);
+      const targetContentEnd = escape?.start ?? link.aliasDelimiter?.start ?? link.closingBrackets.start;
+      if (field.caret > targetContentEnd) return null;
+      const sizeToken = link instanceof WikiEmbedSyntax ? link.size : null;
       const alias = link.aliasDelimiter
-        ? field.source.slice(link.aliasDelimiter.end, link.closingBrackets.start) : null;
-      return { query, from: field.start + from, to: field.start + link.end, alias };
+        ? field.source.slice(link.aliasDelimiter.end, sizeToken?.start ?? link.closingBrackets.start) : null;
+      const size = sizeToken ? field.source.slice(sizeToken.start, link.closingBrackets.start) : null;
+      const tableEscape = escape ? field.source.slice(escape.start, escape.end) : '';
+      const query = field.source.slice(link.openingBrackets.end, field.caret);
+      return { query, from: field.start + from, to: field.start + link.end, openerLength, embed, alias, size, tableEscape };
     }
+    if (from < before.lastIndexOf('#')) return null;
+    const queryFrom = from + openerLength;
+    const query = field.source.slice(queryFrom, field.caret);
     if (field.tokens.some(token => token.end > from && token.start < field.caret)) return null;
     if (query.includes('[') || query.includes('|') || query.includes(']')) return null;
     // Reuse an existing empty closing frame on the same line, such as [[]].
     const closing = field.source.indexOf(']]', field.caret);
-    if (closing >= 0 && /^[ \t]*$/.test(field.source.slice(queryFrom, closing)) &&
-        !field.tokens.some(token => token.end > from && token.start < closing + 2)) {
-      return { query, from: field.start + from, to: field.start + closing + 2, alias: null };
-    }
-    return { query, from: field.start + from, to: field.start + field.caret, alias: null };
+    const emptyFrame = closing >= 0 && /^[ \t]*$/.test(field.source.slice(queryFrom, closing)) &&
+      !field.tokens.some(token => token.end > from && token.start < closing + 2);
+    const to = field.start + (emptyFrame ? closing + 2 : field.caret);
+    return { query, from: field.start + from, to, openerLength, embed, alias: null, size: null, tableEscape: '' };
   },
-  enabled: editor => (editor?.getWikilinkCompletionProviders().length ?? 0) > 0,
-  candidates: (query, signal, editor) =>
-    queryCompletionProviders(editor?.getWikilinkCompletionProviders() ?? [], query, signal, editor),
-  apply(candidate, prompt, state) {
+  /** Accept a page choice only when reparsing the same field produces the promised occurrence. */
+  apply(value, prompt, state) {
     const field = CompletionField.read(state);
-    const value = candidate.value;
-    if (!field || !value || /[\r\n]/u.test(value) || value.includes('|') || value.includes(']]')) return null;
+    if (!field || !value || /[\r\n]/u.test(value) || value.includes('|') || value.includes(']]') || value.includes('['))
+      return null;
+    const prefix = prompt.embed ? '![[' : '[[';
     const alias = prompt.alias === null ? '' : `|${prompt.alias}`;
-    const replacement = `[[${value}${alias}]]`;
+    const size = prompt.size ?? '';
+    const replacement = `${prefix}${value}${prompt.tableEscape}${alias}${size}]]`;
     const source = field.replace(prompt.from, prompt.to, replacement);
     if (source === null) return null;
     const from = prompt.from - field.start;
-    // The completed target must preserve the user's alias and introduce no second one.
-    const valid = field.parse(source).some(token => token instanceof WikilinkSyntax && token.start === from &&
-      token.end === from + replacement.length &&
-      source.slice(token.openingBrackets.end, token.closingBrackets.start) === replacement.slice(2, -2));
+    const token = findWikilink(field.parse(source), from, prompt.embed);
+    if (!token || token.end !== from + replacement.length || token.destination !== value) return null;
+    const escape = tablePipeEscape(token);
+    const valid = Boolean(escape) === Boolean(prompt.tableEscape) &&
+      source.slice(token.target.start, escape?.start ?? token.target.end) === value &&
+      source.slice(token.openingBrackets.end, token.closingBrackets.start) === replacement.slice(prefix.length, -2) &&
+      Boolean(token.aliasDelimiter) === (prompt.alias !== null);
     return valid ? replacement : null;
   },
-  same: (a, b) => a.alias === b.alias,
-  publish: (
-    state: CompletionSnapshot<KagamiMD.CompletionCandidate>,
-    prompt: WikilinkPrompt,
-    actions: CompletionActions,
-  ): KagamiMD.WikilinkCompletion => ({ kind: 'wikilink', alias: prompt.alias, ...state, ...actions }),
+  /** Replacement spelling participates in prompt changes even when the visible query stays the same. */
+  same: (a, b) => a.embed === b.embed && a.alias === b.alias && a.size === b.size && a.tableEscape === b.tableEscape,
+  /** Publish the target and editable alias while retaining the raw suffix in the prompt. */
+  snapshot: (id, prompt, rect) => ({
+    type: 'wikilink',
+    id,
+    range: triggerRange(prompt.from, prompt.to),
+    embed: prompt.embed,
+    query: prompt.query,
+    alias: prompt.alias,
+    rect,
+  }),
 };

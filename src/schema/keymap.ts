@@ -21,7 +21,6 @@ import {
 import {
   enterInTypedTable, enterTable, exitTable, guardCellBoundary, insertTableLineBreak, navigateTableCell,
 } from '../table/table.js';
-import { acceptCompletion } from '../editor/completion.js';
 import { enterPending } from './pending.js';
 import { enterInCode, indentCodeBlock } from './code.js';
 import { calloutBackspace, enterCallout } from './callout.js';
@@ -105,7 +104,7 @@ export function baseKeymap(): Plugin {
   });
   const handleKeyDown = keydownHandler(bindings);
   return new Plugin({ props: { handleKeyDown(view, event) {
-    if (event.isComposing || compositionState(view.state)?.isComposing) return false;
+    if (event.isComposing || event.keyCode === 229 || view.composing || compositionState(view.state)?.isComposing) return false;
     return handleKeyDown(view, event);
   } } });
 }
@@ -202,7 +201,7 @@ const deleteForward: Command = chainCommands(frontmatterDelete, guardCellBoundar
 
 /** Enter gives each feature its case before the ordinary textblock split. */
 export const enter: Command = (state, dispatch, view) => chainCommands(
-  enterFrontmatter, enterPending, enterCallout, acceptCompletion(),
+  enterFrontmatter, enterPending, enterCallout,
   enterMath, enterTable, enterInCode, splitSelection, enterInTypedTable,
   enterDefinition, enterFootnote, liftEmptyBlock, splitListItem, splitTextblock, createParagraphNear,
 )(state, dispatch, view);
@@ -233,7 +232,7 @@ const keepFocus: Command = () => true;
 
 /** Indent the current literal field or selected structural units. */
 const indent: Command = (state, dispatch, view) => chainCommands(
-  navigateFrontmatter(), acceptCompletion(), insertMathText('  '), navigateTableCell(1),
+  navigateFrontmatter(), insertMathText('  '), navigateTableCell(1),
   indentCodeBlock('indent'), indentList, keepFocus,
 )(state, dispatch, view);
 

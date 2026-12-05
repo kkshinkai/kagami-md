@@ -99,6 +99,7 @@
 /* --- Shared reusable controls (one semantic role, one style everywhere) --- */
 
 .md-yaml-type {
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -113,6 +114,7 @@
 }
 
 .markdown-editor .frontmatter-type-button {
+  position: relative;
   width: 18px;
   min-width: 0;
   height: 18px;
@@ -121,6 +123,14 @@
   border-radius: 999px;
   color: var(--editor-subtle-color);
   transition: background-color 100ms ease, color 100ms ease;
+}
+
+.markdown-editor .frontmatter-type-button::after,
+.markdown-editor .frontmatter-add-button::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 999px;
 }
 
 .markdown-editor .frontmatter-type-button:hover:not(:disabled),
@@ -137,6 +147,7 @@
 .md-yaml-boolean {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   min-height: 18px;
   line-height: 0;
   cursor: default;
@@ -154,6 +165,7 @@
 }
 
 .md-yaml-boolean-control > input {
+  position: relative;
   appearance: none;
   box-sizing: border-box;
   width: 16px;
@@ -166,6 +178,15 @@
   background: transparent;
   cursor: pointer;
   transition: background-color 100ms ease, border-color 100ms ease, box-shadow 100ms ease;
+}
+
+.md-yaml-boolean-control > input::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  /* Absolute insets start inside the checkbox's 1px border. */
+  margin: -1px;
+  border-radius: 999px;
 }
 
 .md-yaml-boolean-control > input:hover:not(:disabled):not(:checked) {
@@ -325,27 +346,17 @@
 
 /* Leaf inline capsules (d = 0, 24px tall, R = 12px concentric with 18x18 button & 16x16 checkbox) */
 .markdown-editor :is(.md-yaml-item, .md-yaml-property)[data-in-flow='true'][data-value-kind='scalar'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   min-height: 24px;
   padding-block: 2px;
   padding-inline: 2px 8px;
   border-radius: 12px;
 }
 
-.markdown-editor .md-yaml-item[data-in-flow='true'][data-value-kind='scalar'] {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
 .markdown-editor :is(.md-yaml-item, .md-yaml-property)[data-in-flow='true'][data-value-kind='scalar']:hover {
   background: color-mix(in srgb, var(--yaml-bg), var(--yaml-seed) 3%);
-}
-
-.markdown-editor .md-yaml-property[data-in-flow='true'][data-value-kind='scalar'] {
-  display: inline-grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  align-items: center;
-  column-gap: 2px;
 }
 
 /* Concentric right cap when a leaf capsule ends with the 16x16 circular boolean (1 + 3 + 8 = 12px) */
@@ -354,7 +365,8 @@
 }
 
 .markdown-editor .md-yaml-item[data-in-flow='true'][data-value-kind='scalar'][data-value-type='boolean'] {
-  gap: 3px;
+  /* The type button reaches 3px into the gap and the checkbox reaches 4px. */
+  gap: 7px;
 }
 
 :is(.md-yaml-item, .md-yaml-property)[data-in-flow='true'] > .md-yaml-type {
@@ -362,19 +374,14 @@
   height: 18px;
 }
 
-.md-yaml-item[data-in-flow='true'][data-value-kind='scalar'] > .md-yaml-entry-content {
+:is(.md-yaml-item, .md-yaml-property)[data-in-flow='true'][data-value-kind='scalar'] > .md-yaml-entry-content {
   display: flex;
   align-items: center;
   min-width: 0;
 }
 
-.md-yaml-property[data-in-flow='true'] > .md-yaml-entry-content {
-  display: inline-grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  column-gap: 5px;
-  min-width: 0;
-  max-width: 100%;
+.md-yaml-property[data-in-flow='true'][data-value-kind='scalar'] > .md-yaml-entry-content {
+  gap: 5px;
 }
 
 /* Compound inline containers (d >= 1): one unified rounded-rectangle rule for inline items and inline properties */
@@ -397,8 +404,12 @@
 }
 
 .md-yaml-property[data-in-flow='true'][data-value-kind='flow'] > .md-yaml-entry-content {
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: first baseline;
   column-gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Concentric corner radius stepping (+3px per nested inline container matching 3px block padding) */
@@ -565,6 +576,7 @@
 }
 
 .markdown-editor .frontmatter-add-button {
+  position: relative;
   height: 22px;
   min-height: 0;
   padding-block: 0;

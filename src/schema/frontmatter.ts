@@ -181,6 +181,12 @@ export function convertedFrontmatterValue(value: Node, type: KagamiMD.Frontmatte
   return schema.nodes.yamlScalar.create({ tag: targetTag }, value.content);
 }
 
+/** Value types that preserve this entry's content, including its current type. */
+export function convertibleFrontmatterTypes(value: Node): readonly KagamiMD.FrontmatterValueType[] {
+  const types: readonly KagamiMD.FrontmatterValueType[] = ['string', 'number', 'boolean', 'null', 'array', 'object'];
+  return Object.freeze(types.filter(type => convertedFrontmatterValue(value, type) !== null));
+}
+
 /** Convert a property's value, or replace it with the chosen type's empty value. */
 export function changeFrontmatterType(state: EditorState, pos: number,
   type: KagamiMD.FrontmatterValueType): Transaction | null {
@@ -241,6 +247,24 @@ export function insertFrontmatterEntry(state: EditorState, pos: number, index: n
   const insertedPos = insertBlankCollectionEntry(tr, pos, index);
   if (insertedPos === null) return null;
   return edit(focusSubtree(tr, insertedPos, 1));
+}
+
+/** Swap a whole property or item with its neighbor and focus it. A missing neighbor leaves the document alone. */
+export function moveFrontmatterEntry(state: EditorState, pos: number, side: 'before' | 'after'): Transaction | null {
+  if (!Number.isSafeInteger(pos)) return null;
+  const entry = entryAt(state.doc, pos);
+  if (!entry) return null;
+  const before = side === 'before';
+  const targetIndex = entry.index + (before ? -1 : 1);
+  if (targetIndex < 0 || targetIndex >= entry.parent.childCount) return null;
+  const neighbor = entry.parent.child(targetIndex);
+  const from = before ? pos - neighbor.nodeSize : pos;
+  const to = from + entry.node.nodeSize + neighbor.nodeSize;
+  const movedPos = before ? from : from + neighbor.nodeSize;
+  const siblings = before ? [entry.node, neighbor] : [neighbor, entry.node];
+  const tr = isolateHistory(state.tr);
+  replace(tr, from, to, new Slice(Fragment.fromArray(siblings), 0, 0));
+  return edit(focusSubtree(tr, movedPos, 1));
 }
 
 /** Remove one property or item and select the nearest remaining field. */

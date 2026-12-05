@@ -6,10 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
-import { Plugin, type EditorState, type Transaction } from 'prosemirror-state';
+import { Plugin, type EditorState } from 'prosemirror-state';
 import type { PluginView } from 'prosemirror-state';
 import type { Decoration, DecorationSource, EditorView, NodeView, ViewMutationRecord } from 'prosemirror-view';
-import { ControlHold } from '../editor/hold.js';
+import { elementRect, syncControlExpanded, unregisteredControl, type RegisteredControl } from '../editor/widget.js';
 import type { EditorLoc } from '../source/index.js';
 import {
   registerBlockView, registerNodeView, syncNodeViewSequence, nodeView, type BlockView, type HandleTarget,
@@ -21,9 +21,8 @@ import { routeHistoryKey } from '../editor/input.js';
 import { canRunCommand } from '../state/input.js';
 import { schema } from '../types/schema.js';
 import {
-  activeScalarPos, changeFrontmatterType, convertedFrontmatterValue, frontmatterTypeIcons, frontmatterValueType,
-  insertFrontmatterEntry, isFlowCollection, isYAMLCollection, removeFrontmatterEntry,
-  setFrontmatterBoolean, setFrontmatterFlow,
+  activeScalarPos, convertibleFrontmatterTypes, frontmatterKey, frontmatterTypeIcons, frontmatterValueType,
+  insertFrontmatterEntry, isFlowCollection, isYAMLCollection, setFrontmatterBoolean,
 } from './frontmatter.js';
 import { FrontmatterView } from './frontmatterview.js';
 
@@ -33,6 +32,7 @@ class PropertyViewsController implements PluginView {
   private focused: HTMLElement | null = null;
   private keyboardFocus = false;
 
+  /** Synchronize the structured controls once their enclosing EditorView has finished mounting. */
   constructor(
     private readonly view: EditorView,
     private readonly nodes: ReadonlySet<PropertyView>,
@@ -43,7 +43,7 @@ class PropertyViewsController implements PluginView {
     view.dom.addEventListener('keydown', this.onKeyDown, true);
     view.dom.addEventListener('focus', this.syncFocus, true);
     view.dom.addEventListener('blur', this.syncFocus, true);
-    this.syncFocus();
+    this.update(view, view.state);
   }
 
   /** Sync mounted property views and focus indicators after an editor update. */
@@ -304,12 +304,14 @@ class EntryView implements PropertyView {
   private readonly entry: HTMLDivElement;
   private readonly icon: SVGSVGElement;
   private readonly indexBadge?: SequenceIndexBadge;
-  private readonly controlHold: ControlHold;
+  private control: RegisteredControl = unregisteredControl;
   private inFlowState = false;
   private destroyed = false;
 
+  /** Mount a property or item and register its button while the structured editor is available. */
   constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined,
-    private readonly forget: (node: PropertyView) => void, editor?: KagamiMD, private readonly value?: PropertyView) {
+    private readonly forget: (node: PropertyView) => void, private readonly editor?: KagamiMD,
+    private readonly value?: PropertyView) {
     const doc = view.dom.ownerDocument;
     this.dom = doc.createElement('div');
     this.dom.className = node.type === schema.nodes.yamlPair ? 'md-yaml-property' : 'md-yaml-item';
@@ -328,51 +330,31 @@ class EntryView implements PropertyView {
       this.indexBadge = createSequenceIndexBadge(doc);
       content.append(this.indexBadge.dom, value.dom);
     }
-    this.controlHold = new ControlHold({
-      element: () => this.button,
-      pos: () => this.getPos(),
-      held: on => {
-        if (on) this.button.setAttribute('aria-expanded', 'true');
-        else this.button.removeAttribute('aria-expanded');
-      },
-    });
     this.button.onclick = () => {
-      const pos = (!this.destroyed && !this.view.isDestroyed && canRunCommand(this.view.state, this.view))
-        ? this.getPos() : undefined;
-      if (pos === undefined || !editor || editor.isDestroyed()) return;
-      const alive = () => !this.destroyed && !this.view.isDestroyed && !editor.isDestroyed();
-      const runEntry = (change: (state: EditorState, at: number) => Transaction | null): boolean => {
-        if (!alive()) return false;
-        const current = this.getPos();
-        if (current === undefined) return false;
-        return editor.state.runCommand((state, dispatch) => {
-          const tr = change(state, current);
-          if (!tr) return false;
-          dispatch?.(tr);
-          return true;
-        });
-      };
+      if (!this.isControlEligible() || !canRunCommand(this.view.state, this.view)) return;
+      const pos = this.getPos();
+      if (pos === undefined || !editor || editor.isDisposed()) return;
       const valueNode = this.valueNode;
-      const canToggleFlow = isYAMLCollection(valueNode) && valueNode.childCount > 0;
-      editor._onDidClickFrontmatterPropertyType.fire({
+      const isPair = this.node.type === schema.nodes.yamlPair;
+      let value: KagamiMD.FrontmatterEntryValue;
+      if (isYAMLCollection(valueNode)) {
+        const type = valueNode.type === schema.nodes.yamlSequence ? 'array' : 'object';
+        let layout: 'block' | 'flow' | 'empty-flow' = 'block';
+        if (isFlowCollection(valueNode)) layout = valueNode.childCount === 0 ? 'empty-flow' : 'flow';
+        value = Object.freeze({ type, layout });
+      } else {
+        const type = frontmatterValueType(valueNode) as 'string' | 'number' | 'boolean' | 'null';
+        value = Object.freeze({ type });
+      }
+      editor.widgets.clickControl(Object.freeze({
+        type: 'frontmatter-entry',
+        controlId: this.control.id,
         pos: pos as EditorLoc,
-        rect: this.button.getBoundingClientRect(),
-        type: this.valueType,
-        flow: canToggleFlow ? isFlowCollection(valueNode) : null,
-        conversions: {
-          string: this.conversionEffect('string'), number: this.conversionEffect('number'),
-          boolean: this.conversionEffect('boolean'), null: this.conversionEffect('null'),
-          array: this.conversionEffect('array'), object: this.conversionEffect('object'),
-        },
-        hold: () => this.controlHold.acquire(alive),
-        setType: type => runEntry((state, at) => changeFrontmatterType(state, at, type)),
-        setFlow: flow => runEntry((state, at) => setFrontmatterFlow(state, at, flow)),
-        insertProperty: side => runEntry((state, at) => {
-          const position = state.doc.resolve(at);
-          return insertFrontmatterEntry(state, position.before(), position.index() + (side === 'below' ? 1 : 0));
-        }),
-        deleteProperty: () => runEntry(removeFrontmatterEntry),
-      });
+        rect: elementRect(this.button),
+        entryType: isPair ? 'property' : 'item',
+        value,
+        convertibleTo: convertibleFrontmatterTypes(valueNode),
+      }));
     };
     this.button.onkeydown = event => {
       if (!view.isDestroyed && routeHistoryKey(view, event)) event.stopPropagation();
@@ -416,15 +398,25 @@ class EntryView implements PropertyView {
     return undefined;
   }
 
+  /** A property stores its value after its key; a sequence item is already its value. */
   private get valueNode(): Node { return this.node.type === schema.nodes.yamlPair ? this.node.child(1) : this.node; }
 
-  private get valueType(): KagamiMD.FrontmatterValueType { return frontmatterValueType(this.valueNode); }
-  private get label(): string {
-    return this.node.type === schema.nodes.yamlPair
-      ? this.node.firstChild!.textContent || 'Unnamed property' : 'Array item';
+  /** A collapsed body or a YAML draft suspends structured controls, even while their DOM stays mounted. */
+  private isControlEligible(): boolean {
+    if (this.destroyed || this.view.isDestroyed) return false;
+    const session = frontmatterKey.getState(this.view.state);
+    return !(session && (session.collapsed || session.source !== null));
   }
-  private conversionEffect(type: KagamiMD.FrontmatterValueType): 'convert' | 'reset' {
-    return convertedFrontmatterValue(this.valueNode, type) ? 'convert' : 'reset';
+
+  /** Issue a new ID for this structured editing session. */
+  private registerControl(): RegisteredControl {
+    return this.editor!.widgets.registerControl({
+      element: () => this.isControlEligible() ? this.button : null,
+      pos: () => this.isControlEligible() ? this.getPos() : undefined,
+      setExpanded: (expanded, controlsId) => {
+        if (!this.destroyed) syncControlExpanded(this.button, expanded, controlsId);
+      },
+    });
   }
 
   update(node: Node, decorations: readonly Decoration[], inner: DecorationSource): boolean {
@@ -435,8 +427,16 @@ class EntryView implements PropertyView {
     return true;
   }
 
+  /** Retire hidden controls and refresh the entry's layout, value icon and accessible name. */
   sync(): void {
-    this.button.disabled = !this.view.editable;
+    const eligible = this.isControlEligible();
+    if (!eligible && this.control !== unregisteredControl) {
+      this.control.dispose();
+      this.control = unregisteredControl;
+    } else if (eligible && this.editor && this.control === unregisteredControl) {
+      this.control = this.registerControl();
+    }
+    this.button.disabled = !eligible || !this.view.editable;
     const pos = this.getPos();
     const resolved = pos !== undefined && pos <= this.view.state.doc.content.size
       ? this.view.state.doc.resolve(pos)
@@ -457,13 +457,13 @@ class EntryView implements PropertyView {
     }
     const kind = entryValueKind(this.valueNode);
     this.dom.dataset.valueKind = kind;
-    const type = this.valueType;
+    const type = frontmatterValueType(this.valueNode);
     this.dom.dataset.valueType = type;
     if (this.icon.dataset.type !== type) {
       this.icon.dataset.type = type;
       this.icon.innerHTML = frontmatterTypeIcons[type];
     }
-    const label = `${this.label} type: ${type}`;
+    const label = this.node.type === schema.nodes.yamlPair ? 'Property actions' : 'Item actions';
     if (this.button.getAttribute('aria-label') !== label) this.button.setAttribute('aria-label', label);
   }
 
@@ -479,6 +479,7 @@ class EntryView implements PropertyView {
   }
   destroy(): void {
     this.destroyed = true;
+    this.control.dispose();
     this.value?.destroy?.();
     this.button.onclick = null;
     this.button.onkeydown = null;

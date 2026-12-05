@@ -8,7 +8,7 @@
 import { defaultKeymap, history, historyKeymap, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { Compartment, EditorState, Transaction } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
-import { Emitter } from '../event/index.js';
+import { Emitter } from '@llvkagami/event';
 
 /** One temporary source editor owns one CodeMirror history until the draft is applied. */
 export class YAMLSourceView {
@@ -93,7 +93,7 @@ export class YAMLSourceView {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    try { this.view.destroy(); } finally { this._onDidChangeOptions.destroy(); }
+    try { this.view.destroy(); } finally { this._onDidChangeOptions.dispose(); }
   }
   private assertAlive(): void {
     if (this.destroyed) throw new Error('YAMLSourceView is destroyed');
