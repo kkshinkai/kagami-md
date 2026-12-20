@@ -5,36 +5,28 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  BlockSyntax, CalloutDeclarationSyntax, CalloutSyntax, CodeBlockSyntax, LinkReferenceDefinitionSyntax,
-  LinkTitleStartSyntax, MathBlockSyntax, TaskMarkerSyntax, type Parser, type Transduction,
-} from '../syntax/index.js';
 import { Fragment, type Node } from 'prosemirror-model';
 import { TextSelection, type Transaction } from 'prosemirror-state';
 import { type BindingSet } from '../parse/bindings.js';
 import { fieldSource, splitDestinationSpace } from '../parse/field.js';
+import { BlockSyntax, CalloutDeclarationSyntax, CalloutSyntax, CodeBlockSyntax, LinkReferenceDefinitionSyntax, LinkTitleStartSyntax, MathBlockSyntax, type Parser, TaskMarkerSyntax, type Transduction } from '../syntax/index.js';
 import { keepOuterFrames } from '../transform/frames.js';
-import {
-  definitionReading, definitionShapes, quoteReading, readingShapes,
-  type ReadingShapes
-} from '../transform/reading.js';
+import { definitionReading, definitionShapes, quoteReading, type ReadingShapes, readingShapes } from '../transform/reading.js';
 import { reshapeBlocks } from '../transform/reshape.js';
-import { insert, keptShape, realize, update, type Shape } from '../transform/transform.js';
+import { insert, keptShape, realize, type Shape, update } from '../transform/transform.js';
 import { completedPhrasing, type PhrasingUpdate } from './correction.js';
 import { setContent } from './field.js';
 import { meaning } from './meaning.js';
 import { mapTextSelection } from './selection.js';
 
 /** Settle a field's block reading, then place its selection on the retained authored text. */
-export function replaceParagraph(tr: Transaction, position: number, node: Node, text: string,
-                                 blocks: BlockSyntax[], trailingBreak = false): void {
+export function replaceParagraph(tr: Transaction, position: number, node: Node, text: string, blocks: BlockSyntax[], trailingBreak = false): void {
   new BlockSettlement(tr, position, node, text, blocks, trailingBreak).apply();
 }
 
 /** A replacement shares its old field and reading through shape and selection conversion. */
 class BlockSettlement {
-  constructor(readonly tr: Transaction, readonly position: number, readonly node: Node, readonly text: string,
-              readonly blocks: readonly BlockSyntax[], readonly trailingBreak = false) {}
+  constructor(readonly tr: Transaction, readonly position: number, readonly node: Node, readonly text: string, readonly blocks: readonly BlockSyntax[], readonly trailingBreak = false) {}
 
   apply(): void {
     if (!this.blocks.length) return;
@@ -44,8 +36,7 @@ class BlockSettlement {
       return;
     }
     const authored = new Map<Shape, Node>();
-    this.reshape(readingShapes(blocks, text, tr.doc.type.schema, [{ start: 0, end: text.length, origin: position + 1 }],
-      authored), authored);
+    this.reshape(readingShapes(blocks, text, tr.doc.type.schema, [{ start: 0, end: text.length, origin: position + 1 }], authored), authored);
   }
 
   realize(): void {
@@ -81,8 +72,7 @@ class BlockSettlement {
     if (retainsBreak && anchor === text.length && head === text.length) {
       tr.setSelection(TextSelection.near(tr.doc.resolve(tr.mapping.slice(start).map(position + node.nodeSize, 1)), -1));
     } else if (tr.doc.content.size === originalSize - node.nodeSize + parsedSize + extra) {
-      tr.setSelection(TextSelection.between(tr.doc.resolve(position + reading.locate(anchor)),
-        tr.doc.resolve(position + reading.locate(head))));
+      tr.setSelection(TextSelection.between(tr.doc.resolve(position + reading.locate(anchor)), tr.doc.resolve(position + reading.locate(head))));
     }
   }
 
@@ -126,8 +116,7 @@ function endsBeforeBreak(block: BlockSyntax, end: number): boolean {
 }
 
 /** Re-read definition frames after their fields have established their string meaning. */
-export function rereadDefinition(tr: Transaction, position: number, parser: Parser,
-  bindings: BindingSet, blurred: boolean): PhrasingUpdate | null {
+export function rereadDefinition(tr: Transaction, position: number, parser: Parser, bindings: BindingSet, blurred: boolean): PhrasingUpdate | null {
   const node = tr.doc.nodeAt(position);
   if (!node?.firstChild) return null;
   // The keys rule keeps an empty label while the user is still editing it.
@@ -157,21 +146,19 @@ export function rereadDefinition(tr: Transaction, position: number, parser: Pars
     });
     const selection = tr.selection;
     const points = [selection.anchor, selection.head].map(point => {
-      const origin = reading.origins.find(range => point >= range.origin &&
-        point <= range.origin + range.end - range.start);
+      const origin = reading.origins.find(range =>
+        point >= range.origin &&
+        point <= range.origin + range.end - range.start
+      );
       return origin ? position + mapped.locate(origin.start + point - origin.origin) : null;
     });
-    mapTextSelection(tr,
-      range => reshapeBlocks(tr, position, position + node.nodeSize, mapped.shapes, authored, range).map);
+    mapTextSelection(tr, range => reshapeBlocks(tr, position, position + node.nodeSize, mapped.shapes, authored, range).map);
     if (selection instanceof TextSelection && points.some(point => point !== null)) {
-      tr.setSelection(TextSelection.between(tr.doc.resolve(points[0] ?? tr.selection.anchor),
-        tr.doc.resolve(points[1] ?? tr.selection.head)));
+      tr.setSelection(TextSelection.between(tr.doc.resolve(points[0] ?? tr.selection.anchor), tr.doc.resolve(points[1] ?? tr.selection.head)));
     }
   } else new BlockSettlement(tr, position, node, reading.text, reading.blocks).reshape(mapped, authored);
   const changed = tr.mapping.slice(start);
-  return { bindings: bindings.withBlocks(reading.blocks),
-    completed: completedPhrasing(tr.doc, changed.map(position, -1), changed.map(position + node.nodeSize, 1),
-      retained) };
+  return { bindings: bindings.withBlocks(reading.blocks), completed: completedPhrasing(tr.doc, changed.map(position, -1), changed.map(position + node.nodeSize, 1), retained) };
 }
 
 /** Replay restores the frame, while its current marked strings determine its meaning. */
@@ -215,18 +202,19 @@ function stringMeaning(node: Node): string {
 }
 
 /** A field reading whose opening can change its enclosing frame. */
-type ConditionalReading = Exclude<Transduction, { kind: 'blocks' }>;
+type ConditionalReading = Exclude<Transduction, { kind: 'blocks'; }>;
 
 /** Apply syntax whose meaning depends on the field's enclosing frame. */
-export function conditional(tr: Transaction, position: number, reading: ConditionalReading,
-  parser: Parser, bindings: BindingSet): PhrasingUpdate | null {
+export function conditional(tr: Transaction, position: number, reading: ConditionalReading, parser: Parser, bindings: BindingSet): PhrasingUpdate | null {
   const field = tr.doc.resolve(position + 1);
   const types = tr.doc.type.schema.nodes;
   if (field.depth < 2) return null;
   // The field reader recognizes these only at its opening, possibly after
   // whitespace. Those leading characters are taken with the construct.
-  const first = reading.children.find(child => child instanceof TaskMarkerSyntax ||
-    child instanceof CalloutDeclarationSyntax);
+  const first = reading.children.find(child =>
+    child instanceof TaskMarkerSyntax ||
+    child instanceof CalloutDeclarationSyntax
+  );
   const context = new ConditionalSettlement(tr, position, reading, parser, bindings);
   if (first instanceof TaskMarkerSyntax && field.node(-1).type === types.listItem) return context.task(first);
   if (first instanceof CalloutDeclarationSyntax && field.node(-1).type === types.blockQuote)
@@ -238,8 +226,7 @@ export function conditional(tr: Transaction, position: number, reading: Conditio
 
 /** Conditional readings share the same source coordinates and binding environment. */
 class ConditionalSettlement {
-  constructor(readonly tr: Transaction, readonly position: number, readonly reading: ConditionalReading,
-    readonly parser: Parser, readonly bindings: BindingSet) {}
+  constructor(readonly tr: Transaction, readonly position: number, readonly reading: ConditionalReading, readonly parser: Parser, readonly bindings: BindingSet) {}
 
   task(marker: TaskMarkerSyntax): PhrasingUpdate {
     const { tr, position, reading, bindings } = this;
@@ -263,8 +250,7 @@ class ConditionalSettlement {
     // known; later body blocks remain native ranges in the reshape.
     const firstFieldStart = container + 2;
     const firstFieldEnd = container + quote.child(0).nodeSize;
-    const { text, blocks, origins } = quoteReading(quote, fieldSource(quote.child(0)), firstFieldStart, this.parser,
-      bindings);
+    const { text, blocks, origins } = quoteReading(quote, fieldSource(quote.child(0)), firstFieldStart, this.parser, bindings);
     if (!(blocks[0] instanceof CalloutSyntax)) throw new RangeError('The declaration must read as a callout');
     const authored = new Map<Shape, Node>();
     const mapped = readingShapes(blocks, text, tr.doc.type.schema, origins, authored);
@@ -281,15 +267,14 @@ class ConditionalSettlement {
     // retain their already-computed content through the same authored map.
     authored.delete(shape);
     mapTextSelection(tr, range => {
-      const changed = reshapeBlocks(tr, container, container + quote.nodeSize, [{ ...shape, children }], authored,
-        range);
+      const changed = reshapeBlocks(tr, container, container + quote.nodeSize, [{ ...shape, children }], authored, range);
       // Endpoints inside the consumed declaration or separator have no kept text range,
       // so locate them through the read callout fields rather than falling past the container.
-      return point => point >= firstFieldStart && point <= firstFieldEnd
-        ? changed.locate(container + mapped.locate(mapped.input(point))) : changed.map(point);
+      return point =>
+        point >= firstFieldStart && point <= firstFieldEnd
+          ? changed.locate(container + mapped.locate(mapped.input(point))) : changed.map(point);
     });
-    return { bindings: bindings.withBlocks(blocks),
-      completed: completedPhrasing(tr.doc, container, container + tr.doc.nodeAt(container)!.nodeSize, retained) };
+    return { bindings: bindings.withBlocks(blocks), completed: completedPhrasing(tr.doc, container, container + tr.doc.nodeAt(container)!.nodeSize, retained) };
   }
 
   title(marker: LinkTitleStartSyntax): PhrasingUpdate {

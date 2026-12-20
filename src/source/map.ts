@@ -6,16 +6,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
-import {
-  BlockSyntax, TableCellSyntax, TableRowSyntax, YAMLFrontMatterSyntax, YAMLPairSyntax, YAMLScalarSyntax, YAMLSyntax,
-  type Parser,
-} from '../syntax/index.js';
+import { fieldSource } from '../parse/field.js';
 import { yamlScalarPieces } from '../parse/scalar.js';
 import { children, Correspondence, type SourcePiece } from '../parse/tree.js';
-import { writtenChildren, writtenFieldText, type unparse } from '../unparse/unparse.js';
-import { fieldSource } from '../parse/field.js';
+import { BlockSyntax, type Parser, TableCellSyntax, TableRowSyntax, YAMLFrontMatterSyntax, YAMLPairSyntax, YAMLScalarSyntax, YAMLSyntax } from '../syntax/index.js';
+import { type unparse, writtenChildren, writtenFieldText } from '../unparse/unparse.js';
 import type { EditorLoc, SourceLoc } from './location.js';
-import { RetainedBlock, RetainedList, type RetainedDoc } from './retained.js';
+import { RetainedBlock, type RetainedDoc, RetainedList } from './retained.js';
 
 /** A query-local address, obtained by summing widths down the sequence. */
 interface Address {
@@ -31,12 +28,16 @@ interface Located {
   readonly inner: number;
 }
 /** A place the caret can stand, with its corresponding field text when it has any. */
-interface Place { readonly start: number; readonly end: number; readonly editor: number; readonly length: number }
+interface Place {
+  readonly start: number;
+  readonly end: number;
+  readonly editor: number;
+  readonly length: number;
+}
 
 /** An outside query reads only the block holding its location. */
 export class SourceMap {
-  constructor(readonly tree: RetainedDoc, readonly options: unparse.Options,
-    readonly parser: Parser) {}
+  constructor(readonly tree: RetainedDoc, readonly options: unparse.Options, readonly parser: Parser) {}
 
   sourceToEditor(location: SourceLoc, assoc: -1 | 1 = 1): EditorLoc {
     check(location, this.tree.length);
@@ -102,8 +103,7 @@ export class SourceMap {
     if (value instanceof RetainedBlock) return { block: value, source, editor: found.editor, item: false };
     const inner = Math.max(0, Math.min(value.items.size, position - found.editor - 1));
     const item = value.items.atEditor(inner);
-    return { block: item.unit, source: source + value.leading.length + item.source,
-      editor: found.editor + 1 + item.editor, item: true };
+    return { block: item.unit, source: source + value.leading.length + item.source, editor: found.editor + 1 + item.editor, item: true };
   }
 
   private locate(position: number): Located {
@@ -123,11 +123,9 @@ export class SourceMap {
         return { address: this.atEditor(found.editor + 1), part: 'start', text: value.leading, inner };
       const end = value.length - value.trailing.length;
       if (inner >= end)
-        return { address: this.atEditor(found.editor + value.size - 1), part: 'end',
-          text: value.trailing, inner: inner - end };
+        return { address: this.atEditor(found.editor + value.size - 1), part: 'end', text: value.trailing, inner: inner - end };
       const item = value.items.atSource(inner - value.leading.length);
-      address = { block: item.unit, source: start + value.leading.length + item.source,
-        editor: found.editor + 1 + item.editor, item: true };
+      address = { block: item.unit, source: start + value.leading.length + item.source, editor: found.editor + 1 + item.editor, item: true };
     } else address = { block: value, source: start, editor: found.editor, item: false };
     const block = address.block;
     const offset = position - address.source;
@@ -160,14 +158,28 @@ export class SourceMap {
     const items = address.item && roots.length === 1 ? children(roots[0]!) : roots;
     if (file && !roots.length && !address.item && node.type === types.paragraph && !block.body.length) {
       return new Unit(
-        new Correspondence(file, file.start + file.leading), node, source, address.editor, this.options, text, probe,
-        [], block.body.length,
+        new Correspondence(file, file.start + file.leading),
+        node,
+        source,
+        address.editor,
+        this.options,
+        text,
+        probe,
+        [],
+        block.body.length,
       );
     }
     if (roots.length !== 1 || items.length !== 1)
       throw new RangeError('A unit does not read alone as it does in the file');
     return new Unit(
-      new Correspondence(items[0]!), node, source, address.editor, this.options, text, probe, emptyLabels,
+      new Correspondence(items[0]!),
+      node,
+      source,
+      address.editor,
+      this.options,
+      text,
+      probe,
+      emptyLabels,
       block.body.length,
     );
   }
@@ -268,8 +280,10 @@ function emptyLabelIndices(node: Node, text: string, item: boolean, parser: Pars
 
 function collectEmptyLabelPaths(node: Node, path: number[], targets: EmptyLabelTarget[]): void {
   const types = node.type.schema.nodes;
-  if ((node.type === types.linkReferenceDefinition || node.type === types.footnoteDefinition) &&
-      !fieldSource(node.firstChild!)) {
+  if (
+    (node.type === types.linkReferenceDefinition || node.type === types.footnoteDefinition) &&
+    !fieldSource(node.firstChild!)
+  ) {
     const kind = node.type === types.footnoteDefinition ? 'footnote' : 'link';
     targets.push({ path: [...path], kind });
     return;
@@ -325,9 +339,7 @@ class Unit {
   /** The readings of children the writing option left out: not in the file, they hold no source location. */
   private readonly omitted = new WeakSet<Correspondence>();
 
-  constructor(readonly reading: Correspondence, readonly node: Node, readonly source: number,
-    readonly editor: number, readonly options: unparse.Options, readonly text: string,
-    readonly probe: string, readonly emptyLabels: readonly number[], readonly bodyLength: number) {}
+  constructor(readonly reading: Correspondence, readonly node: Node, readonly source: number, readonly editor: number, readonly options: unparse.Options, readonly text: string, readonly probe: string, readonly emptyLabels: readonly number[], readonly bodyLength: number) {}
   get start(): number { return this.source + this.fromProbe(this.reading.range.start); }
   get bodyEnd(): number { return this.source + Math.min(this.bodyLength, this.fromProbe(this.reading.range.end)); }
   get places(): readonly Place[] {
@@ -354,8 +366,10 @@ class Unit {
   }
   fieldPieces(reading: Correspondence, node: Node): readonly SourcePiece[] {
     const types = node.type.schema.nodes;
-    if (this.emptyLabels.length > 0 && (node.type === types.linkLabel || node.type === types.footnoteLabel) &&
-        !fieldSource(node)) {
+    if (
+      this.emptyLabels.length > 0 && (node.type === types.linkLabel || node.type === types.footnoteLabel) &&
+      !fieldSource(node)
+    ) {
       const pieces = reading.piecesIn(this.probe);
       const start = pieces?.[0]?.start ?? this.emptyLabels[0]!;
       return [{ start, end: start, length: 0 }];
@@ -365,8 +379,10 @@ class Unit {
   /** Only a rewritten field loses its prefix; a retained field still starts with its spaces. */
   trimmed(reading: Correspondence, node: Node): number {
     const types = node.type.schema.nodes;
-    if (this.options.keepStartingSpaceOrTab !== 'trim' ||
-      node.type !== types.paragraph && node.type !== types.heading && node.type !== types.tableParagraph) return 0;
+    if (
+      this.options.keepStartingSpaceOrTab !== 'trim' ||
+      node.type !== types.paragraph && node.type !== types.heading && node.type !== types.tableParagraph
+    ) return 0;
     const first = reading.piecesIn(this.probe)?.find(piece => piece.length);
     const character = first ? this.probe.charCodeAt(first.start) : -1;
     if (character === 32 || character === 9) return 0;
@@ -379,9 +395,11 @@ class Unit {
    */
   children(reading: Correspondence, node: Node): Correspondence[] {
     const actual = children(reading.syntax);
-    if (reading.emptyAt !== null || node.isTextblock || actual.length === node.childCount ||
+    if (
+      reading.emptyAt !== null || node.isTextblock || actual.length === node.childCount ||
       reading.syntax instanceof TableCellSyntax ||
-      this.options.keepEmptyParagraph === 'keep-all-with-zwsp') return reading.children(node);
+      this.options.keepEmptyParagraph === 'keep-all-with-zwsp'
+    ) return reading.children(node);
     const written = writtenChildren(node, 0, this.options);
     if (written.length === node.childCount) return reading.children(node);
     const result: Correspondence[] = [];
@@ -471,8 +489,7 @@ function places(unit: Unit, reading: Correspondence, node: Node, at: number, res
 }
 
 /** A character that is no text, by its owner, the innermost node holding it; null outside. */
-function ownerPlace(unit: Unit, reading: Correspondence, node: Node, at: number, point: number,
-  available?: readonly Place[]): number | null {
+function ownerPlace(unit: Unit, reading: Correspondence, node: Node, at: number, point: number, available?: readonly Place[]): number | null {
   const range = reading.range;
   if (point < range.start || point >= range.end) return null;
   if (!node.isTextblock) {
@@ -508,7 +525,12 @@ function ownerPlace(unit: Unit, reading: Correspondence, node: Node, at: number,
 
 /** Left-associative owner lookup: a syntax character maps to the end of the preceding place in its owner, or the owner's first place. */
 function ownerPlaceLeft(
-  unit: Unit, reading: Correspondence, node: Node, at: number, charPoint: number, point: number,
+  unit: Unit,
+  reading: Correspondence,
+  node: Node,
+  at: number,
+  charPoint: number,
+  point: number,
   available?: readonly Place[],
 ): number | null {
   const range = reading.range;
@@ -553,7 +575,11 @@ function fromField(pieces: readonly SourcePiece[], offset: number, otherwise: nu
 
 /** Source offset at a child boundary inside a container node (`!current.isTextblock`). */
 function betweenChildren(
-  unit: Unit, reading: Correspondence, current: Node, index: number, assoc: -1 | 1,
+  unit: Unit,
+  reading: Correspondence,
+  current: Node,
+  index: number,
+  assoc: -1 | 1,
 ): number {
   if (!current.childCount) {
     return reading.range.end - reading.range.start >= 2 ? reading.range.start + 1 : reading.range.start;

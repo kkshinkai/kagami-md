@@ -5,10 +5,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  BlockSyntax, ContainerBlockSyntax, FootnoteDefinitionSyntax, LinkReferenceDefinitionSyntax,
-  type Bindings, type ReferenceLabels,
-} from '../syntax/index.js';
+import { type Bindings, BlockSyntax, ContainerBlockSyntax, FootnoteDefinitionSyntax, LinkReferenceDefinitionSyntax, type ReferenceLabels } from '../syntax/index.js';
 
 /** A document's bindings, enumerable when comparing completed readings. */
 export class BindingSet implements Bindings {
@@ -40,16 +37,20 @@ export class BindingSet implements Bindings {
     const definitions = new Map<string, Bindings.Definition>();
     const footnotes = new Set<string>();
     for (const block of nodes) {
-      block.iterate({ enter(node) {
-        if (node instanceof LinkReferenceDefinitionSyntax) {
-          if (!definitions.has(node.identifier)) definitions.set(node.identifier, {
-            destination: node.destination, title: node.title,
-          });
-          return false;
-        }
-        if (node instanceof FootnoteDefinitionSyntax) footnotes.add(node.identifier);
-        return node instanceof ContainerBlockSyntax;
-      } });
+      block.iterate({
+        enter(node) {
+          if (node instanceof LinkReferenceDefinitionSyntax) {
+            if (!definitions.has(node.identifier))
+              definitions.set(node.identifier, {
+                destination: node.destination,
+                title: node.title,
+              });
+            return false;
+          }
+          if (node instanceof FootnoteDefinitionSyntax) footnotes.add(node.identifier);
+          return node instanceof ContainerBlockSyntax;
+        },
+      });
     }
     if (!definitions.size && !footnotes.size) return this;
     return new BindingSet(

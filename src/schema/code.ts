@@ -5,24 +5,22 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { isolateHistory } from '../state/history.js';
-import { isCodeLanguage } from '../syntax/index.js';
 import type { Node } from 'prosemirror-model';
-import {
-  NodeSelection, Plugin, PluginKey, TextSelection, type Command as PMCommand, type EditorState, type PluginView,
-} from 'prosemirror-state';
+import { type Command as PMCommand, type EditorState, NodeSelection, Plugin, PluginKey, type PluginView, TextSelection } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView, type ViewMutationRecord } from 'prosemirror-view';
 import type { HighlighterCore } from 'shiki/core';
-import { elementRect, syncControlExpanded, unregisteredControl, type RegisteredControl } from '../editor/widget.js';
-import type { EditorLoc } from '../source/index.js';
-import { update } from '../transform/transform.js';
-import { updateBlockDecorations, type decorateBlocks } from '../editor/decoration.js';
+import { type BlockView, registerBlockView } from '../editor/blockview.js';
+import { type decorateBlocks, updateBlockDecorations } from '../editor/decoration.js';
 import type { DOMNode } from '../editor/dom.js';
 import type { KagamiMD } from '../editor/editor.js';
 import { routeHistoryKey } from '../editor/input.js';
 import { PluginDesc } from '../editor/plugin.js';
-import { registerBlockView, type BlockView } from '../editor/blockview.js';
+import { elementRect, type RegisteredControl, syncControlExpanded, unregisteredControl } from '../editor/widget.js';
+import type { EditorLoc } from '../source/index.js';
+import { isolateHistory } from '../state/history.js';
 import { canRunCommand, compositionState } from '../state/input.js';
+import { isCodeLanguage } from '../syntax/index.js';
+import { update } from '../transform/transform.js';
 import { schema } from '../types/schema.js';
 
 /** The browser's grammar bundle, loaded one language at a time. */
@@ -43,8 +41,10 @@ const grammars = [
   { id: 'ruby', label: 'Ruby', aliases: ['rb'], load: () => import('shiki/langs/ruby.mjs') },
   { id: 'php', label: 'PHP', aliases: [], load: () => import('shiki/langs/php.mjs') },
   {
-    id: 'shellscript', label: 'Shell', aliases: ['sh', 'bash', 'shell', 'zsh'],
-    load: () => import('shiki/langs/shellscript.mjs')
+    id: 'shellscript',
+    label: 'Shell',
+    aliases: ['sh', 'bash', 'shell', 'zsh'],
+    load: () => import('shiki/langs/shellscript.mjs'),
   },
   { id: 'html', label: 'HTML', aliases: [], load: () => import('shiki/langs/html.mjs') },
   { id: 'css', label: 'CSS', aliases: [], load: () => import('shiki/langs/css.mjs') },
@@ -132,8 +132,7 @@ export function codeHighlightState(): Plugin<CodeHighlights> {
           }
         } else if (!transaction.docChanged) return value;
         const colors = new CodeColors(entries);
-        const decorations = updateBlockDecorations(value.decorations, transaction,
-          (node, position) => colors.draw(node, position), refresh, node => colors.clear(node));
+        const decorations = updateBlockDecorations(value.decorations, transaction, (node, position) => colors.draw(node, position), refresh, node => colors.clear(node));
         return { entries: entries.filter(entry => !colors.removed.has(entry.node)), decorations };
       },
     },
@@ -148,11 +147,15 @@ export function codeBlockView(
 ): Plugin {
   const labels = new Set<CodeView>();
   return new Plugin({
-    props: { nodeViews: { codeBlock(node, view, getPos) {
-      const label = new CodeView(node, view, getPos, () => labels.delete(label), editor);
-      labels.add(label);
-      return registerBlockView(node, label);
-    } } },
+    props: {
+      nodeViews: {
+        codeBlock(node, view, getPos) {
+          const label = new CodeView(node, view, getPos, () => labels.delete(label), editor);
+          labels.add(label);
+          return registerBlockView(node, label);
+        },
+      },
+    },
     view(view) {
       const colors = new HighlightView(view, highlighter(), labels);
       return {
@@ -245,7 +248,7 @@ interface HighlightChange {
   readonly doc: Node;
   readonly blocks: readonly Code[];
   readonly entries: readonly CodeHighlightEntry[];
-};
+}
 interface Request {
   readonly node: Node;
   readonly result: Promise<CodeHighlightEntry>;
@@ -260,8 +263,10 @@ let shared: SharedHighlighter | undefined;
 
 function codeSelection(state: EditorState): TextSelection | null {
   const selection = state.selection;
-  if (!(selection instanceof TextSelection) || !selection.$from.sameParent(selection.$to) ||
-      selection.$from.parent.type !== schema.nodes.codeBlock) return null;
+  if (
+    !(selection instanceof TextSelection) || !selection.$from.sameParent(selection.$to) ||
+    selection.$from.parent.type !== schema.nodes.codeBlock
+  ) return null;
   return selection;
 }
 
@@ -294,8 +299,7 @@ class CodeColors {
       this.removed.delete(node);
       for (const token of this.known.get(node)?.tokens ?? []) {
         if (token.from < 0 || token.to <= token.from || token.to > node.content.size) continue;
-        result.push(Decoration.inline(position + 1 + token.from, position + 1 + token.to,
-          { class: 'md-code-block-token', style: token.style }));
+        result.push(Decoration.inline(position + 1 + token.from, position + 1 + token.to, { class: 'md-code-block-token', style: token.style }));
       }
     } else if (!node.isTextblock) {
       node.forEach((child, offset) => result.push(...this.draw(child, position + offset + 1)));
@@ -312,8 +316,7 @@ class HighlightView implements PluginView {
   private doc: Node | undefined;
   private composing = false;
 
-  constructor(readonly view: EditorView, readonly highlighter: CodeHighlighter,
-    readonly labels: ReadonlySet<CodeView>) {
+  constructor(readonly view: EditorView, readonly highlighter: CodeHighlighter, readonly labels: ReadonlySet<CodeView>) {
     view.dom.addEventListener('compositionstart', this.start);
     view.dom.addEventListener('compositionend', this.end);
     this.update();
@@ -343,8 +346,10 @@ class HighlightView implements PluginView {
       return known ? Promise.resolve(known) : this.request(block.node);
     });
     void Promise.all(promises).then(entries => {
-      if (this.destroyed || view.isDestroyed || this.generation !== generation || view.state.doc !== doc ||
-          view.composing || compositionState(view.state)?.isComposing) return;
+      if (
+        this.destroyed || view.isDestroyed || this.generation !== generation || view.state.doc !== doc ||
+        view.composing || compositionState(view.state)?.isComposing
+      ) return;
       this.pending = [];
       const change: HighlightChange = { kind: 'highlight', doc, blocks, entries };
       view.dispatch(view.state.tr.setMeta('addToHistory', false).setMeta(highlightKey, change));
@@ -517,14 +522,15 @@ class ShikiHighlighter implements CodeHighlighter {
     if (!this.initialization) {
       this.initialization = Promise.all([import('shiki/core'), import('shiki/engine/oniguruma')])
         .then(async ([core, engine]) => {
-        const highlighter = await core.createHighlighterCore({
-          themes: [import('shiki/themes/github-light.mjs'), import('shiki/themes/github-dark-default.mjs')],
-          langs: [], engine: engine.createOnigurumaEngine(import('shiki/wasm')),
+          const highlighter = await core.createHighlighterCore({
+            themes: [import('shiki/themes/github-light.mjs'), import('shiki/themes/github-dark-default.mjs')],
+            langs: [],
+            engine: engine.createOnigurumaEngine(import('shiki/wasm')),
+          });
+          if (this.disposed) highlighter.dispose();
+          else this.instance = highlighter;
+          return highlighter;
         });
-        if (this.disposed) highlighter.dispose();
-        else this.instance = highlighter;
-        return highlighter;
-      });
     }
     return this.initialization;
   }
@@ -545,7 +551,8 @@ class ShikiHighlighter implements CodeHighlighter {
       // Shiki owns tokenization, including multiline grammar state and absolute UTF-16 offsets.
       // Both palettes share token ranges; a theme switch never replaces editable DOM.
       const lines = highlighter.codeToTokensWithThemes(code, {
-        lang: grammar.id, themes: { light: 'github-light', dark: 'github-dark-default' },
+        lang: grammar.id,
+        themes: { light: 'github-light', dark: 'github-dark-default' },
       });
       const result: CodeHighlighter.Token[] = [];
       for (const line of lines) {

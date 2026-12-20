@@ -6,15 +6,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
-import { Plugin, PluginKey, TextSelection, type EditorState } from 'prosemirror-state';
+import { type EditorState, Plugin, PluginKey, TextSelection } from 'prosemirror-state';
 import { Decoration } from 'prosemirror-view';
-import { TagSyntax, WikiEmbedSyntax, WikilinkSyntax } from '../syntax/index.js';
-import { triggerRange, type TriggerSource } from '../editor/trigger.js';
-import { CompletionField } from './completionfield.js';
-import { schema } from '../types/schema.js';
-import { META, REVEALED, CAPSULE_START, revealState, type SourcePresentation } from '../editor/reveal.js';
 import { PluginDesc } from '../editor/plugin.js';
+import { CAPSULE_START, META, REVEALED, revealState, type SourcePresentation } from '../editor/reveal.js';
+import { triggerRange, type TriggerSource } from '../editor/trigger.js';
 import { isRevealed, type Revealing } from '../state/normalization.js';
+import { TagSyntax, WikiEmbedSyntax, WikilinkSyntax } from '../syntax/index.js';
+import { schema } from '../types/schema.js';
+import { CompletionField } from './completionfield.js';
 
 /** Present tags as source capsules with native text editing. */
 export function tag(): PluginDesc[] {
@@ -32,8 +32,12 @@ export const tagTriggerSource: TriggerSource = {
     const from = before.lastIndexOf('#');
     const wiki = before.lastIndexOf('[[');
     if (!field.starts(from) || wiki > from) return null;
-    if (field.syntax.some(token => (token instanceof WikilinkSyntax || token instanceof WikiEmbedSyntax) &&
-        token.start <= field.caret && field.caret <= token.end)) return null;
+    if (
+      field.syntax.some(token =>
+        (token instanceof WikilinkSyntax || token instanceof WikiEmbedSyntax) &&
+        token.start <= field.caret && field.caret <= token.end
+      )
+    ) return null;
     // A parser-owned name leaves a bare # and '# ' available to heading input.
     const found = field.syntax.find(token => token instanceof TagSyntax && token.start === from);
     if (!(found instanceof TagSyntax) || field.caret > found.end) return null;
@@ -53,8 +57,10 @@ export const tagTriggerSource: TriggerSource = {
     const source = field.replace(prompt.from, prompt.to, replacement);
     if (source === null) return null;
     const from = prompt.from - field.start;
-    const valid = field.parse(source).some(token => token instanceof TagSyntax && token.start === from &&
-      source.slice(token.start, token.end) === `#${value}`);
+    const valid = field.parse(source).some(token =>
+      token instanceof TagSyntax && token.start === from &&
+      source.slice(token.start, token.end) === `#${value}`
+    );
     return valid ? replacement : null;
   },
   same: () => true,
@@ -90,7 +96,7 @@ interface TagRange {
   to: number;
   nameFrom: number;
   /** The `/` and `-` of the name, by offset: text may break a line after them, a tag may not. */
-  joints: { offset: number; slash: boolean }[];
+  joints: { offset: number; slash: boolean; }[];
 }
 
 const presentationKey = new PluginKey<SourcePresentation>('tag-interaction');
@@ -136,8 +142,7 @@ function at(state: EditorState, position: number): readonly TagRange[] {
   return reader.tags;
 }
 
-function draw(node: Node, position: number, _state: EditorState, _selection: TextSelection | null,
-  visible: Revealing): Decoration[] {
+function draw(node: Node, position: number, _state: EditorState, _selection: TextSelection | null, visible: Revealing): Decoration[] {
   const reader = new TagReader();
   reader.read(node, position + 1);
   const decorations: Decoration[] = [];

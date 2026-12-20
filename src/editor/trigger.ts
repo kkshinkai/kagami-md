@@ -6,15 +6,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isHistoryTransaction } from 'prosemirror-history';
-import {
-  Plugin, PluginKey, TextSelection, type EditorState, type PluginView, type Transaction,
-} from 'prosemirror-state';
-import { ReplaceStep, type Mapping } from 'prosemirror-transform';
+import { type EditorState, Plugin, PluginKey, type PluginView, TextSelection, type Transaction } from 'prosemirror-state';
+import { type Mapping, ReplaceStep } from 'prosemirror-transform';
 import type { EditorView } from 'prosemirror-view';
 import { isFormattingTransaction } from '../schema/format.js';
+import type { EditorLoc } from '../source/index.js';
 import { isolateHistory, restoringHistory } from '../state/history.js';
 import { compositionCommit, compositionState } from '../state/input.js';
-import type { EditorLoc } from '../source/index.js';
 import type { KagamiMD } from './editor.js';
 import { sameRect, toRect } from './widget.js';
 
@@ -55,7 +53,7 @@ interface TriggerState {
 }
 
 /** Explicitly end the session without changing content or selection. */
-type TriggerMeta = { readonly kind: 'clear' };
+type TriggerMeta = { readonly kind: 'clear'; };
 
 const triggerKey = new PluginKey<TriggerState>('inline-triggers');
 
@@ -104,7 +102,7 @@ export class TriggerController {
   }
 
   /** Bind a shared positive integer ID once per committed occurrence on the mounted view. */
-  currentActive(view: EditorView): { readonly id: number; readonly active: ActiveTrigger } | null {
+  currentActive(view: EditorView): { readonly id: number; readonly active: ActiveTrigger; } | null {
     const active = triggerKey.getState(view.state)?.active;
     if (!active) return null;
     if (active.serial !== this.boundSerial) {
@@ -313,7 +311,8 @@ function startsPrompt(transaction: Transaction): boolean {
     !transaction.getMeta('appendedTransaction') && transaction.getMeta('addToHistory') !== false &&
     !['paste', 'drop'].includes(transaction.getMeta('uiEvent')) && transaction.steps.some(step =>
       step instanceof ReplaceStep && !step.slice.openStart && !step.slice.openEnd && step.slice.content.size > 0 &&
-      step.slice.content.content.every(node => node.isText));
+      step.slice.content.content.every(node => node.isText)
+    );
 }
 
 /** Map the original opening characters, retiring the occurrence if a step changes or splits them. */

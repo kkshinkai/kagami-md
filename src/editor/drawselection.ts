@@ -9,13 +9,13 @@ import type { Node } from 'prosemirror-model';
 import { AllSelection, NodeSelection, Plugin, TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { compositionState } from '../state/input.js';
+import { BlockSelection, selectedBlocks } from '../state/selection.js';
+import { measureBlockBox, nodeView } from './blockview.js';
 import { localScale, overlayPoint, positionOverlay, type Rect } from './coords.js';
-import { observeLayout, type LayoutSubscription } from './layout.js';
-import { nodeView, measureBlockBox } from './blockview.js';
+import { type DOMNode, getSelection } from './dom.js';
+import { type LayoutSubscription, observeLayout } from './layout.js';
 import { renderedSourceRange } from './renderedsource.js';
 import { isEditableSourcePoint } from './selection.js';
-import { BlockSelection, selectedBlocks } from '../state/selection.js';
-import { getSelection, type DOMNode } from './dom.js';
 
 /** TextSelection and AllSelection overlays, measured from the visible document. */
 class TextSelectionPaint {
@@ -53,7 +53,7 @@ class TextSelectionPaint {
     this.layout.refreshAncestors();
     this.schedule();
   };
-  private range(): { from: number; to: number } | null {
+  private range(): { from: number; to: number; } | null {
     const { selection } = this.view.state;
     if (
       !this.view.dom.isConnected ||
@@ -109,13 +109,13 @@ class TextSelectionPaint {
     this.draw(new SelectionMeasure(this.view, range.from, range.to).read());
   };
   private draw(bands: SelectionBands) {
-    if (!bands.some((rect) => rect.right > rect.left && rect.bottom > rect.top)) {
+    if (!bands.some(rect => rect.right > rect.left && rect.bottom > rect.top)) {
       this.clear();
       return;
     }
     const origin = overlayPoint(this.host, 0, 0);
     const scale = localScale(this.host);
-    const rects = bands.map((rect) => ({
+    const rects = bands.map(rect => ({
       left: origin.x + rect.left / scale.x,
       top: origin.y + rect.top / scale.y,
       right: origin.x + rect.right / scale.x,
@@ -130,8 +130,7 @@ class TextSelectionPaint {
       if (mask.parentElement !== this.layer) this.layer.appendChild(mask);
       // Every vertex is in the same containing block. Clipping shares edge coordinates at
       // paint time, without independently quantized box sizes or redistributed grid tracks.
-      const css = `clip-path:polygon(${rect.left}px ${rect.top}px,${
-        rect.right}px ${rect.top}px,${rect.right}px ${rect.bottom}px,${rect.left}px ${rect.bottom}px);`;
+      const css = `clip-path:polygon(${rect.left}px ${rect.top}px,${rect.right}px ${rect.top}px,${rect.right}px ${rect.bottom}px,${rect.left}px ${rect.bottom}px);`;
       if (this.styles[index] !== css) {
         mask.style.cssText = css;
         this.styles[index] = css;
@@ -294,7 +293,7 @@ function clipRect(element: HTMLElement, viewport: Rect): Rect {
 }
 
 function positionsAtHeight(view: EditorView, bounds: Rect, clip: Rect, y: number): number[] {
-  return [Math.max(bounds.left, clip.left) + 1, Math.min(bounds.right, clip.right) - 1].flatMap((left) => {
+  return [Math.max(bounds.left, clip.left) + 1, Math.min(bounds.right, clip.right) - 1].flatMap(left => {
     const hit = view.posAtCoords({ left, top: y });
     return hit ? [hit.pos] : [];
   });
@@ -426,10 +425,12 @@ class SelectionMeasure {
     range.setEnd(b.node, b.offset);
     // A zero-width PM widget may sit immediately outside a source endpoint. Include its
     // declared complete source selection without treating its typesetting DOM as source text.
-    for (const [point, end] of [
-      [a, false],
-      [b, true],
-    ] as const) {
+    for (
+      const [point, end] of [
+        [a, false],
+        [b, true],
+      ] as const
+    ) {
       for (let node = point.node; node !== this.view.dom; node = node.parentNode!) {
         const sibling = end ? node.nextSibling : node.previousSibling;
         if (!sibling) continue;
@@ -483,13 +484,13 @@ class SelectionMeasure {
     let visibleEnd = end;
     if (bounds.top < clip.top) {
       const hits = positionsAtHeight(this.view, bounds, clip, clip.top + 1).filter(
-        (pos) => pos >= start && pos <= end,
+        pos => pos >= start && pos <= end,
       );
       if (hits.length) visibleStart = Math.max(start, Math.min(...hits) - 1);
     }
     if (bounds.bottom > clip.bottom) {
       const hits = positionsAtHeight(this.view, bounds, clip, clip.bottom - 1).filter(
-        (pos) => pos >= start && pos <= end,
+        pos => pos >= start && pos <= end,
       );
       if (hits.length) visibleEnd = Math.min(end, Math.max(...hits) + 1);
     }
@@ -503,27 +504,26 @@ class SelectionMeasure {
     measured.push(point);
     measured.push(this.view.coordsAtPos(selectedTo, selectedTo === start ? 1 : -1));
     const clipped = measured
-      .map((rect) => ({
+      .map(rect => ({
         left: Math.max(rect.left, clip.left, this.left),
         right: Math.min(rect.right, clip.right, this.right),
         top: Math.max(rect.top, clip.top),
         bottom: Math.min(rect.bottom, clip.bottom),
       }))
-      .filter((rect) => rect.right >= rect.left && rect.bottom > rect.top);
+      .filter(rect => rect.right >= rect.left && rect.bottom > rect.top);
     if (!clipped.length) return false;
     const selectedRows = rowsFor(clipped.sort(visualOrder));
-    const wholeField =
-      selectedFrom === visibleStart && selectedTo === visibleEnd
-        ? selectedContent
-        : this.measure(visibleStart, visibleEnd);
+    const wholeField = selectedFrom === visibleStart && selectedTo === visibleEnd
+      ? selectedContent
+      : this.measure(visibleStart, visibleEnd);
     const layout = wholeField
-      .map((rect) => ({
+      .map(rect => ({
         left: rect.left,
         right: rect.right,
         top: Math.max(rect.top, clip.top),
         bottom: Math.min(rect.bottom, clip.bottom),
       }))
-      .filter((rect) => rect.bottom > rect.top);
+      .filter(rect => rect.bottom > rect.top);
     completeRowHeights(selectedRows, rowsFor(layout.sort(visualOrder)));
     if (this.fieldCount++ === 0) this.openStart = this.from < visibleStart;
     this.openEnd = this.to > visibleEnd;
@@ -544,19 +544,16 @@ export class BlockSelectionPaint {
     const nodeSelectionDOM = selection instanceof NodeSelection ? this.view.nodeDOM(selection.from) : null;
     const nodeSelectionView = nodeSelectionDOM ? nodeView(nodeSelectionDOM) : undefined;
     // Focused boolean nodes render only their native control ring, whereas `BlockSelection` highlights flow capsules.
-    const isBooleanNodeSelection =
-      selection instanceof NodeSelection &&
+    const isBooleanNodeSelection = selection instanceof NodeSelection &&
       selection.node.type.name === 'yamlScalar' &&
       selection.node.attrs.tag === 'boolean';
-    const suppressNodeBox =
-      isBooleanNodeSelection ||
+    const suppressNodeBox = isBooleanNodeSelection ||
       (selection instanceof NodeSelection && nodeSelectionView?.selectionTarget === null);
-    const structural =
-      this.view.dom.isConnected &&
+    const structural = this.view.dom.isConnected &&
       !suppressNodeBox &&
       (selection instanceof BlockSelection || selection instanceof NodeSelection);
     const frontier = structural ? selectedBlocks(doc, selection) : [];
-    const targets = frontier.map((block) => {
+    const targets = frontier.map(block => {
       const dom = this.view.nodeDOM(block.from);
       const layout = dom && nodeView(dom);
       const target = layout?.box ?? layout?.selectionTarget;
@@ -625,8 +622,7 @@ function sharedTextColumn(view: EditorView, from: number, to: number) {
   return {
     element,
     left: bounds.left + (parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft) + inset) * scale.x,
-    right:
-      bounds.right - (parseFloat(style.borderRightWidth) + parseFloat(style.paddingRight) + inset) * scale.x,
+    right: bounds.right - (parseFloat(style.borderRightWidth) + parseFloat(style.paddingRight) + inset) * scale.x,
     scale: scale.x,
   };
 }

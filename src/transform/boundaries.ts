@@ -5,7 +5,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Fragment, Slice, type Node, type ResolvedPos } from 'prosemirror-model';
+import { Fragment, type Node, type ResolvedPos, Slice } from 'prosemirror-model';
 import { ReplaceAroundStep, ReplaceStep, type StepMap, type Transform } from 'prosemirror-transform';
 import { adoptContent } from './frames.js';
 
@@ -52,16 +52,17 @@ export function carrier(node: Node, content: Fragment, first: ResolvedPos): Node
 }
 
 /** Give each native replacement frame the boundaries of the content it carries. */
-export function applyFrames(tr: Transform, plan: Transform, imported = false,
-  moved: ReadonlySet<Node> = new Set()): void {
+export function applyFrames(tr: Transform, plan: Transform, imported = false, moved: ReadonlySet<Node> = new Set()): void {
   for (const step of plan.steps) {
     if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep))
       throw new RangeError('A structural frame must be made by a native replacement');
     const context = new FrameContext(tr.doc, step, imported, moved);
     const slice = new Slice(context.build(step.slice.content, 0), step.slice.openStart, step.slice.openEnd);
-    tr.step(step instanceof ReplaceAroundStep
-      ? new ReplaceAroundStep(step.from, step.to, step.gapFrom, step.gapTo, slice, step.insert, !imported)
-      : new ReplaceStep(step.from, step.to, slice, !imported));
+    tr.step(
+      step instanceof ReplaceAroundStep
+        ? new ReplaceAroundStep(step.from, step.to, step.gapFrom, step.gapTo, slice, step.insert, !imported)
+        : new ReplaceStep(step.from, step.to, slice, !imported),
+    );
   }
 }
 
@@ -72,8 +73,7 @@ class FrameContext {
   readonly after: Node;
   readonly inverse: StepMap;
 
-  constructor(readonly before: Node, readonly step: ReplaceStep | ReplaceAroundStep,
-              readonly imported: boolean, readonly moved: ReadonlySet<Node>) {
+  constructor(readonly before: Node, readonly step: ReplaceStep | ReplaceAroundStep, readonly imported: boolean, readonly moved: ReadonlySet<Node>) {
     const result = step.apply(before);
     if (!result.doc) throw new RangeError('Cannot construct these structural frames');
     this.after = result.doc;
@@ -105,8 +105,10 @@ class FrameContext {
     const content = this.build(node.content, relative + 1);
     // Frames open to the left continue an existing node. Every opening
     // token inside the inserted slice creates a frame with its own boundaries.
-    if (position < step.from || this.moved.has(node) || !('spelling' in node.attrs) ||
-        imported && !node.type.isInGroup('block') && node.type !== node.type.schema.nodes.listItem)
+    if (
+      position < step.from || this.moved.has(node) || !('spelling' in node.attrs) ||
+      imported && !node.type.isInGroup('block') && node.type !== node.type.schema.nodes.listItem
+    )
       return node.copy(content);
     const actual = this.after.nodeAt(position);
     if (!actual) throw new RangeError('The structural frame has no resulting node');

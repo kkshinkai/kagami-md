@@ -5,38 +5,25 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { compositionState } from '../state/input.js';
 import { chainCommands, selectTextblockEnd, selectTextblockStart } from 'prosemirror-commands';
 import { redo, undo } from 'prosemirror-history';
 import { keydownHandler } from 'prosemirror-keymap';
 import type { ResolvedPos } from 'prosemirror-model';
-import { NodeSelection, Plugin, type Command } from 'prosemirror-state';
+import { type Command, NodeSelection, Plugin } from 'prosemirror-state';
+import { compositionState } from '../state/input.js';
 
-import { selectAll, toggleStrong, toggleEmphasis, toggleStrikethrough, toggleHighlight,
-  createParagraphNear, exitCode, insertSourceLineBreak, liftEmptyBlock,
-  splitSelection, splitTextblock, deleteSelection } from '../command/commands.js';
-import {
-  TextblockContext, applyTransaction, cutAfter, cutBefore, joinAcross, liftOut, ownsTextblock
-} from './textblockcontext.js';
-import {
-  enterInTypedTable, enterTable, exitTable, guardCellBoundary, insertTableLineBreak, navigateTableCell,
-} from '../table/table.js';
-import { enterPending } from './pending.js';
-import { enterInCode, indentCodeBlock } from './code.js';
+import { createParagraphNear, deleteSelection, exitCode, insertSourceLineBreak, liftEmptyBlock, selectAll, splitSelection, splitTextblock, toggleEmphasis, toggleHighlight, toggleStrikethrough, toggleStrong } from '../command/commands.js';
+import { enterInTypedTable, enterTable, exitTable, guardCellBoundary, insertTableLineBreak, navigateTableCell } from '../table/table.js';
+import { convert } from '../transform/transform.js';
 import { calloutBackspace, enterCallout } from './callout.js';
-import {
-  enterFrontmatter, frontmatterArrow, frontmatterBackspace, frontmatterDelete, frontmatterShiftArrow,
-  frontmatterVerticalArrow, insertAfterFrontmatter, insertFrontmatterNewline, navigateFrontmatter,
-  toggleFrontmatterBoolean,
-} from './frontmatter.js';
+import { enterInCode, indentCodeBlock } from './code.js';
+import { enterFrontmatter, frontmatterArrow, frontmatterBackspace, frontmatterDelete, frontmatterShiftArrow, frontmatterVerticalArrow, insertAfterFrontmatter, insertFrontmatterNewline, navigateFrontmatter, toggleFrontmatterBoolean } from './frontmatter.js';
 import { headingToParagraph } from './heading.js';
-import {
-  deleteDefinitionBackward, deleteDefinitionForward, definitionLineEnd, definitionLineStart, dissolveFootnote,
-  enterDefinition, enterFootnote, joinDefinitionBackward, joinDefinitionForward,
-} from './link.js';
+import { definitionLineEnd, definitionLineStart, deleteDefinitionBackward, deleteDefinitionForward, dissolveFootnote, enterDefinition, enterFootnote, joinDefinitionBackward, joinDefinitionForward } from './link.js';
 import { dedentList, indentList, joinListForward, moveListItems, splitListItem, unwrapListItem } from './list.js';
 import { dedentMath, enterMath, exitMath, insertMathText } from './math.js';
-import { convert } from '../transform/transform.js';
+import { enterPending } from './pending.js';
+import { applyTransaction, cutAfter, cutBefore, joinAcross, liftOut, ownsTextblock, TextblockContext } from './textblockcontext.js';
 
 /** The platform-specific shortcuts follow ProseMirror's base keymap. */
 const mac = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
@@ -54,8 +41,12 @@ function format(command: Command): Command {
 export function baseKeymap(): Plugin {
   const backward = chainCommands(frontmatterBackspace, deleteBackward());
   const bindings: Record<string, Command> = {
-    'Mod-a': selectAll, 'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo,
-    Enter: enter, 'Shift-Enter': insertLineBreak,
+    'Mod-a': selectAll,
+    'Mod-z': undo,
+    'Shift-Mod-z': redo,
+    'Mod-y': redo,
+    Enter: enter,
+    'Shift-Enter': insertLineBreak,
     'Ctrl-Enter': mac ? insertAfterFrontmatter : exitBlock,
     'Meta-Enter': mac ? exitBlock : insertAfterFrontmatter,
     'Shift-Ctrl-Enter': insertAfterFrontmatter,
@@ -68,7 +59,8 @@ export function baseKeymap(): Plugin {
     'Shift-Ctrl-Meta-Enter': insertAfterFrontmatter,
     'Alt-Ctrl-Meta-Enter': insertAfterFrontmatter,
     'Shift-Alt-Ctrl-Meta-Enter': insertAfterFrontmatter,
-    Tab: indent, 'Shift-Tab': dedent,
+    Tab: indent,
+    'Shift-Tab': dedent,
     Backspace: deleteUnit('backward'),
     'Shift-Backspace': chainCommands(frontmatterBackspace, calloutBackspace, deleteBackward()),
     'Ctrl-Backspace': mac ? frontmatterBackspace : backward,
@@ -85,28 +77,41 @@ export function baseKeymap(): Plugin {
     'Shift-Alt-Meta-Backspace': frontmatterBackspace,
     'Alt-Ctrl-Meta-Backspace': frontmatterBackspace,
     'Shift-Alt-Ctrl-Meta-Backspace': frontmatterBackspace,
-    Delete: deleteUnit('forward'), 'Mod-Delete': deleteForward,
-    ArrowLeft: frontmatterArrow(-1), ArrowRight: frontmatterArrow(1),
-    ArrowUp: frontmatterVerticalArrow(-1), ArrowDown: frontmatterVerticalArrow(1),
+    Delete: deleteUnit('forward'),
+    'Mod-Delete': deleteForward,
+    ArrowLeft: frontmatterArrow(-1),
+    ArrowRight: frontmatterArrow(1),
+    ArrowUp: frontmatterVerticalArrow(-1),
+    ArrowDown: frontmatterVerticalArrow(1),
     'Shift-ArrowLeft': frontmatterShiftArrow('horizontal', -1),
     'Shift-ArrowRight': frontmatterShiftArrow('horizontal', 1),
     'Shift-ArrowUp': frontmatterShiftArrow('vertical', -1),
     'Shift-ArrowDown': frontmatterShiftArrow('vertical', 1),
-    Space: toggleFrontmatterBoolean, 'Shift-Space': toggleFrontmatterBoolean,
-    'Mod-b': format(toggleStrong), 'Mod-i': format(toggleEmphasis),
-    'Mod-Shift-x': format(toggleStrikethrough), 'Mod-Shift-h': format(toggleHighlight),
+    Space: toggleFrontmatterBoolean,
+    'Shift-Space': toggleFrontmatterBoolean,
+    'Mod-b': format(toggleStrong),
+    'Mod-i': format(toggleEmphasis),
+    'Mod-Shift-x': format(toggleStrikethrough),
+    'Mod-Shift-h': format(toggleHighlight),
   };
-  if (mac) Object.assign(bindings, {
-    'Ctrl-h': backward, 'Ctrl-d': deleteForward,
-    'Alt-Delete': deleteForward, 'Alt-d': deleteForward,
-    'Ctrl-a': chainCommands(definitionLineStart, selectTextblockStart),
-    'Ctrl-e': chainCommands(definitionLineEnd, selectTextblockEnd),
-  });
+  if (mac)
+    Object.assign(bindings, {
+      'Ctrl-h': backward,
+      'Ctrl-d': deleteForward,
+      'Alt-Delete': deleteForward,
+      'Alt-d': deleteForward,
+      'Ctrl-a': chainCommands(definitionLineStart, selectTextblockStart),
+      'Ctrl-e': chainCommands(definitionLineEnd, selectTextblockEnd),
+    });
   const handleKeyDown = keydownHandler(bindings);
-  return new Plugin({ props: { handleKeyDown(view, event) {
-    if (event.isComposing || event.keyCode === 229 || view.composing || compositionState(view.state)?.isComposing) return false;
-    return handleKeyDown(view, event);
-  } } });
+  return new Plugin({
+    props: {
+      handleKeyDown(view, event) {
+        if (event.isComposing || event.keyCode === 229 || view.composing || compositionState(view.state)?.isComposing) return false;
+        return handleKeyDown(view, event);
+      },
+    },
+  });
 }
 
 /** Backspace at the start of a textblock. */
@@ -119,8 +124,7 @@ export const joinBackward: Command = (state, dispatch) => {
     return applyTransaction(state, dispatch, joinDefinitionBackward(state, context));
   }
   if (textblock.type === nodes.footnoteLabel) {
-    return applyTransaction(state, dispatch,
-      textblock.content.size ? state.tr : dissolveFootnote(state, context));
+    return applyTransaction(state, dispatch, textblock.content.size ? state.tr : dissolveFootnote(state, context));
   }
   if (textblock.type === nodes.codeBlock || textblock.type === nodes.mathBlock) {
     const tr = state.tr;
@@ -175,8 +179,7 @@ function selectAtom(direction: -1 | 1): Command {
 /** Backward deletion. `boundary` is a feature command for the caret's own boundary; it runs
  * after the join and before the atomic-neighbor selection. */
 function deleteBackward(boundary?: Command): Command {
-  return chainCommands(guardCellBoundary(-1), deleteDefinitionBackward, deleteSelection, joinBackward,
-    ...(boundary ? [boundary] : []), selectAtom(-1));
+  return chainCommands(guardCellBoundary(-1), deleteDefinitionBackward, deleteSelection, joinBackward, ...(boundary ? [boundary] : []), selectAtom(-1));
 }
 
 /** Delete at the end of a textblock. */
@@ -196,28 +199,42 @@ export const joinForward: Command = (state, dispatch) => {
 };
 
 /** Delete forward through the structural boundary shared by deletion shortcuts. */
-const deleteForward: Command = chainCommands(frontmatterDelete, guardCellBoundary(1), deleteDefinitionForward,
-  deleteSelection, joinForward, selectAtom(1));
+const deleteForward: Command = chainCommands(frontmatterDelete, guardCellBoundary(1), deleteDefinitionForward, deleteSelection, joinForward, selectAtom(1));
 
 /** Enter gives each feature its case before the ordinary textblock split. */
-export const enter: Command = (state, dispatch, view) => chainCommands(
-  enterFrontmatter, enterPending, enterCallout,
-  enterMath, enterTable, enterInCode, splitSelection, enterInTypedTable,
-  enterDefinition, enterFootnote, liftEmptyBlock, splitListItem, splitTextblock, createParagraphNear,
-)(state, dispatch, view);
+export const enter: Command = (state, dispatch, view) =>
+  chainCommands(
+    enterFrontmatter,
+    enterPending,
+    enterCallout,
+    enterMath,
+    enterTable,
+    enterInCode,
+    splitSelection,
+    enterInTypedTable,
+    enterDefinition,
+    enterFootnote,
+    liftEmptyBlock,
+    splitListItem,
+    splitTextblock,
+    createParagraphNear,
+  )(state, dispatch, view);
 
 /** Shift-Enter opens a callout body only from its structural title. */
-const enterCalloutTitle: Command = (state, dispatch, view) =>
-  state.selection.$from.parent.type === state.schema.nodes.calloutTitle && enterCallout(state, dispatch, view);
+const enterCalloutTitle: Command = (state, dispatch, view) => state.selection.$from.parent.type === state.schema.nodes.calloutTitle && enterCallout(state, dispatch, view);
 
 /** Insert the line break appropriate to a literal body, a table cell, or Markdown text. */
-const insertLineBreak: Command = (state, dispatch, view) => chainCommands(
-  insertFrontmatterNewline, enterCalloutTitle, insertMathText('\n'), insertTableLineBreak, insertSourceLineBreak,
-)(state, dispatch, view);
+const insertLineBreak: Command = (state, dispatch, view) =>
+  chainCommands(
+    insertFrontmatterNewline,
+    enterCalloutTitle,
+    insertMathText('\n'),
+    insertTableLineBreak,
+    insertSourceLineBreak,
+  )(state, dispatch, view);
 
 /** Leave a literal body or a table at its own container depth. */
-const exitBlock: Command = (state, dispatch, view) =>
-  chainCommands(insertAfterFrontmatter, exitMath, exitTable(1), exitCode)(state, dispatch, view);
+const exitBlock: Command = (state, dispatch, view) => chainCommands(insertAfterFrontmatter, exitMath, exitTable(1), exitCode)(state, dispatch, view);
 
 /** Plain Backspace and Delete also handle feature-specific field boundaries. */
 function deleteUnit(direction: 'backward' | 'forward'): Command {
@@ -231,13 +248,23 @@ function deleteUnit(direction: 'backward' | 'forward'): Command {
 const keepFocus: Command = () => true;
 
 /** Indent the current literal field or selected structural units. */
-const indent: Command = (state, dispatch, view) => chainCommands(
-  navigateFrontmatter(), insertMathText('  '), navigateTableCell(1),
-  indentCodeBlock('indent'), indentList, keepFocus,
-)(state, dispatch, view);
+const indent: Command = (state, dispatch, view) =>
+  chainCommands(
+    navigateFrontmatter(),
+    insertMathText('  '),
+    navigateTableCell(1),
+    indentCodeBlock('indent'),
+    indentList,
+    keepFocus,
+  )(state, dispatch, view);
 
 /** Dedent the current literal field or selected structural units. */
-const dedent: Command = (state, dispatch, view) => chainCommands(
-  navigateFrontmatter(true), dedentMath, navigateTableCell(-1), indentCodeBlock('dedent'), dedentList,
-  keepFocus,
-)(state, dispatch, view);
+const dedent: Command = (state, dispatch, view) =>
+  chainCommands(
+    navigateFrontmatter(true),
+    dedentMath,
+    navigateTableCell(-1),
+    indentCodeBlock('dedent'),
+    dedentList,
+    keepFocus,
+  )(state, dispatch, view);

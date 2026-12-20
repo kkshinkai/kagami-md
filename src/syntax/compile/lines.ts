@@ -16,7 +16,7 @@ import { columns } from './spelling.js';
  * how far the lines that continue a paragraph in a list item or a
  * footnote definition are indented, and leave them on the tokens of blocks,
  * as `prepareList` leaves `_spread` (private-docs/design/syntax/blank-lines.md,
- * lists.md).
+ * private-docs/design/syntax/lists.md).
  *
  * A blank line holds nothing but the prefixes of containers.
  * It is counted in the innermost container it is in. Between siblings,

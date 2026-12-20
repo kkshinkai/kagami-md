@@ -39,9 +39,11 @@
   flex-direction: column;
   z-index: 30;
   box-sizing: border-box;
+  max-width: calc(100vw - 16px);
   padding: 4px;
   border: 1px solid var(--kagami-ui-border-color);
   border-radius: 10px;
+  overflow: hidden;
   outline: none;
   background: var(--kagami-ui-bg);
   color: var(--kagami-ui-color);
@@ -58,7 +60,16 @@
 .kagami-popup[data-side='right'] { transform-origin: left 50%; }
 .kagami-popup[data-side='left'] { transform-origin: right 50%; }
 .kagami-popup[hidden] { display: none; }
-@keyframes kagami-popup-in { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: scale(1); } }
+@keyframes kagami-popup-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
 @media (prefers-reduced-motion: reduce) { .kagami-popup { animation: none; } }
 
 .kagami-menu, .kagami-picker, .kagami-completion-list, .kagami-list {
@@ -73,7 +84,7 @@
   overflow: auto;
 }
 .kagami-menu {
-  min-width: min(180px, 100%);
+  min-width: 180px;
   max-height: calc(100vh - 26px);
   overflow-x: hidden;
   overflow-y: auto;
@@ -98,10 +109,19 @@
   outline: 2px solid color-mix(in srgb, var(--kagami-ui-focus-color) 55%, transparent);
   outline-offset: -2px;
 }
-.kagami-menu-item[aria-disabled='true'] { color: var(--kagami-ui-muted-color); opacity: .6; }
+.kagami-menu-item[aria-disabled='true'] {
+  color: var(--kagami-ui-muted-color);
+  opacity: 0.6;
+}
 .kagami-menu-item[data-destructive='true'] { color: var(--kagami-ui-danger-color); }
-.kagami-menu-item[data-destructive='true']:focus {
-  background: color-mix(in srgb, var(--kagami-ui-danger-color) 10%, transparent);
+.kagami-menu-item[data-destructive='true']:focus { background: color-mix(in srgb, var(--kagami-ui-danger-color) 10%, transparent); }
+
+.kagami-menu-item > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .kagami-menu-item > svg, .kagami-list-item > svg {
@@ -123,7 +143,10 @@
   visibility: hidden;
 }
 .kagami-menu-item[aria-checked='true'] > svg.kagami-menu-check { visibility: visible; }
-.kagami-list-item > svg.kagami-list-check { margin-left: auto; color: inherit; }
+.kagami-list-item > svg.kagami-list-check {
+  margin-left: auto;
+  color: inherit;
+}
 
 .kagami-menu-heading {
   margin: 4px 0;
@@ -147,8 +170,17 @@
   scroll-padding-block: 4px;
 }
 .kagami-list-text { min-width: 0; }
-.kagami-list-text > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kagami-list-description { color: var(--kagami-ui-muted-color); font-size: 12px; line-height: 16px; }
+.kagami-list-text > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kagami-list-description {
+  color: var(--kagami-ui-muted-color);
+  font-size: 12px;
+  line-height: 16px;
+}
 .kagami-list-status {
   padding: 12px;
   color: var(--kagami-ui-muted-color);
@@ -167,7 +199,10 @@
 }
 
 /* A search field over the list it searches. */
-.kagami-popup:has(> .kagami-picker) { width: 240px; padding: 0; overflow: hidden; }
+.kagami-popup:has(> .kagami-picker) {
+  width: 240px;
+  padding: 0;
+}
 .kagami-picker-input {
   box-sizing: border-box;
   display: block;
@@ -188,7 +223,10 @@
   outline-offset: -1px;
 }
 .kagami-picker-input::placeholder { color: var(--kagami-ui-muted-color); }
-.kagami-picker > .kagami-list { max-height: min(392px, calc(100vh - 80px)); padding: 0 4px 4px; }
+.kagami-picker > .kagami-list {
+  max-height: min(392px, calc(100vh - 80px));
+  padding: 0 4px 4px;
+}
 
 /* The list of completions is as wide as what it lists needs: page names are long, callout types short. */
 .kagami-completion-list { width: 320px; }

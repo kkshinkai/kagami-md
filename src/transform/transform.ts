@@ -5,17 +5,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { BlockSyntax, Syntax, ReferenceLabels } from '../syntax/index.js';
-import { Fragment, NodeRange, Slice, type Attrs, type Node, type NodeType, type ResolvedPos } from 'prosemirror-model';
+import { type Attrs, Fragment, type Node, NodeRange, type NodeType, type ResolvedPos, Slice } from 'prosemirror-model';
 import { canSplit, findWrapping, liftTarget, ReplaceAroundStep, ReplaceStep, Transform } from 'prosemirror-transform';
 import { inferYAMLScalar } from '../parse/scalar.js';
 import { editorSpelling, editorType } from '../parse/tree.js';
+import type { BlockSyntax, ReferenceLabels, Syntax } from '../syntax/index.js';
 import { applyFrames, carrier, defaultBlankLines } from './boundaries.js';
 import { combine } from './classes.js';
-import {
-  adoptContent, changedSpelling, itemSpelling, joinAt, keepListNumbers, mergeAdjacent, movedItem,
-  setAttributes
-} from './frames.js';
+import { adoptContent, changedSpelling, itemSpelling, joinAt, keepListNumbers, mergeAdjacent, movedItem, setAttributes } from './frames.js';
 import { realizeParagraph } from './realize.js';
 import { needsStructuredRemove, removeAcrossFields } from './remove.js';
 import { reshapeBlocks } from './reshape.js';
@@ -99,11 +96,10 @@ class SplitContext {
     for (let level = this.at.depth - depth + 1; level <= this.at.depth; level++) {
       const node = this.at.node(level);
       const types = node.type.schema.nodes;
-      const right: Record<string,
-        unknown> = {
-          ...node.attrs,
-          spelling: combine(node.type, node.attrs.spelling, node.attrs.spelling, ['front', 'ordinary'])
-        };
+      const right: Record<string, unknown> = {
+        ...node.attrs,
+        spelling: combine(node.type, node.attrs.spelling, node.attrs.spelling, ['front', 'ordinary']),
+      };
       if (node.type === types.orderedList) {
         const marker = this.at.node(level).maybeChild(this.at.index(level))?.attrs.spelling?.marker;
         const number = Number.parseInt(marker, 10);
@@ -112,8 +108,7 @@ class SplitContext {
         right.checked = node.attrs.checked === null ? null : false;
         right.spelling = itemSpelling(node, this.at.node(level - 1), this.at.index(level - 1) + 1, right.spelling);
       }
-      right.spelling = { ...(right.spelling as object), leadingBlankLines: 0,
-        ...(node.attrs.spelling?.start === undefined ? {} : { start: 0 }) };
+      right.spelling = { ...(right.spelling as object), leadingBlankLines: 0, ...(node.attrs.spelling?.start === undefined ? {} : { start: 0 }) };
       this.frames.push({ position: this.at.before(level), node, right });
     }
   }
@@ -143,16 +138,22 @@ class SplitContext {
     const fallback = left.type.isInGroup('list') ? Number(left.attrs.spelling?.tight === false) : 1;
     const trailingBlankLines = container ? left.lastChild?.attrs.spelling?.trailingBlankLines ?? fallback
       : defaultBlankLines(at.doc.resolve(position));
-    setAttributes(tr, position, { spelling: {
-      ...(combine(node.type, node.attrs.spelling, null, ['front', 'ordinary']) as object), trailingBlankLines,
-    } });
+    setAttributes(tr, position, {
+      spelling: {
+        ...(combine(node.type, node.attrs.spelling, null, ['front', 'ordinary']) as object),
+        trailingBlankLines,
+      },
+    });
     if (!container) return;
     const right = tr.doc.resolve(tr.mapping.slice(this.start).map(this.pos, 1));
     const level = at.doc.resolve(position).depth + 1;
     const after = right.node(level);
-    setAttributes(tr, right.before(level), { spelling: {
-      ...after.attrs.spelling, leadingBlankLines: after.firstChild?.attrs.spelling?.leadingBlankLines ?? 0,
-    } });
+    setAttributes(tr, right.before(level), {
+      spelling: {
+        ...after.attrs.spelling,
+        leadingBlankLines: after.firstChild?.attrs.spelling?.leadingBlankLines ?? 0,
+      },
+    });
   }
 }
 
@@ -176,8 +177,7 @@ export function convert(tr: Transform, pos: number, type: NodeType, meaning: Att
  * where it is made from text the user typed, the spelling that text was read with (`read`, what
  * a reader gave): ` '` typed after a destination makes a title written between `'`.
  */
-export function insert(tr: Transform, pos: number, type: NodeType, meaning: Attrs, content?: Fragment,
-  read?: Syntax): void {
+export function insert(tr: Transform, pos: number, type: NodeType, meaning: Attrs, content?: Fragment, read?: Syntax): void {
   const at = tr.doc.resolve(pos);
   const inheritNeighbor = !type.isInGroup('yamlNode') && type !== type.schema.nodes.yamlFrontMatter;
   let neighbor: Node | null = null;
@@ -230,13 +230,15 @@ export function lift(tr: Transform, range: NodeRange): void {
   if (target === null) throw new RangeError('Cannot lift this range');
   const start = tr.steps.length;
   const destination = range.$from.node(target);
-  const items: { node: Node; position: number }[] = [];
+  const items: { node: Node; position: number; }[] = [];
   range.parent.forEach((node, offset, index) => {
     if (index >= range.startIndex && index < range.endIndex)
       items.push({ node, position: range.$from.start(range.depth) + offset });
   });
-  if (items.every(({ node }) => node.type === tr.doc.type.schema.nodes.listItem) &&
-      items.some(({ node }, index) => movedItem(node, destination, index) !== node)) {
+  if (
+    items.every(({ node }) => node.type === tr.doc.type.schema.nodes.listItem) &&
+    items.some(({ node }, index) => movedItem(node, destination, index) !== node)
+  ) {
     // A native lift keeps one interval. When the item's marker changes, that
     // interval is its content; its frame belongs to the moving step's slice.
     // Lift backwards so each earlier item arrives before the items already moved.
@@ -260,8 +262,7 @@ function liftItem(tr: Transform, position: number, target: number, destination: 
   const cut = native.insert + native.slice.openStart;
   const content = native.slice.content.cut(0, cut).append(Fragment.from(frame)).append(native.slice.content.cut(cut));
   const slice = new Slice(content, native.slice.openStart, native.slice.openEnd);
-  const step = new ReplaceAroundStep(native.from, native.to, native.gapFrom + 1, native.gapTo - 1, slice,
-    native.insert + 1, true);
+  const step = new ReplaceAroundStep(native.from, native.to, native.gapFrom + 1, native.gapTo - 1, slice, native.insert + 1, true);
   applyFrames(tr, new Transform(tr.doc).step(step), false, new Set([frame]));
 }
 
@@ -341,8 +342,10 @@ export function update(tr: Transform, pos: number, meaning: Attrs): void {
   if (!node) throw new RangeError('No block at the update position');
   const attrs = { ...node.attrs, ...meaning };
   attrs.spelling = changedSpelling(node.type, attrs, node.attrs.spelling);
-  if (node.type === node.type.schema.nodes.yamlScalar && meaning.tag === 'string' &&
-      inferYAMLScalar(node.textContent) !== 'string') {
+  if (
+    node.type === node.type.schema.nodes.yamlScalar && meaning.tag === 'string' &&
+    inferYAMLScalar(node.textContent) !== 'string'
+  ) {
     attrs.spelling = { ...node.attrs.spelling, style: 'doubleQuoted' };
   }
   setAttributes(tr, pos, attrs);
@@ -354,8 +357,10 @@ export function keptShape(node: Node, pos: number, authored?: Map<Shape, Node>):
   let shape: Shape;
   if (node.isTextblock)
     shape = {
-      kind: 'text', type: node.type, meaning,
-      text: [{ kind: 'range', from: pos + 1, to: pos + node.nodeSize - 1 }]
+      kind: 'text',
+      type: node.type,
+      meaning,
+      text: [{ kind: 'range', from: pos + 1, to: pos + node.nodeSize - 1 }],
     };
   else {
     const children: Shape[] = [];
@@ -375,8 +380,7 @@ export function keptShape(node: Node, pos: number, authored?: Map<Shape, Node>):
  * replacement. The blocks take the spelling the classes give them from the blocks replaced.
  * Returns the authored text position map; the caller places its selection through that map.
  */
-export function reshape(tr: Transform, from: number, to: number, shapes: readonly Shape[],
-  keep?: Shape.Range): PositionMapping {
+export function reshape(tr: Transform, from: number, to: number, shapes: readonly Shape[], keep?: Shape.Range): PositionMapping {
   return reshapeBlocks(tr, from, to, shapes, undefined, keep).map;
 }
 
@@ -460,8 +464,7 @@ function prepareScalar(node: Node): Node {
   // arrives as a Markdown block moved into a collection. Give that choice its
   // quoted spelling before normalizing native changed ranges.
   if (node.type === node.type.schema.nodes.yamlScalar && node.attrs.spelling === null) {
-    return node.type.create({ ...node.attrs, spelling: changedSpelling(node.type, node.attrs, null, node.content) },
-      node.content, node.marks);
+    return node.type.create({ ...node.attrs, spelling: changedSpelling(node.type, node.attrs, null, node.content) }, node.content, node.marks);
   }
   if (node.isLeaf || node.isTextblock) return node;
   const children = node.content.content.map(prepareScalar);
@@ -479,14 +482,12 @@ function inFlowYAMLCollection(doc: Node, pos: number): boolean {
 }
 
 /**
- * Make the blocks between two positions what [List guardianship] and [No junk] say, after a
- * change made without the structural operations: typing, a native deletion, history. Two lists
- * made adjacent that would read as one are one, `- aa` and `- bb` once the paragraph between
+ * Make the blocks between two positions what List guardianship
+ * (private-docs/rules/list-guardianship.md) and No junk (private-docs/rules/no-junk.md) say,
+ * after a change made without the structural operations: typing, a native deletion, history. Two
+ * lists made adjacent that would read as one are one, `- aa` and `- bb` once the paragraph between
  * them is gone; a `-` list and a `*` list stay two. An item written into a list takes the
  * list's frame. The caller supplies the active YAML scalar so that it is not settled.
- *
- * [List guardianship]: private-docs/rules/list-guardianship.md
- * [No junk]: private-docs/rules/no-junk.md
  */
 export function normalize(tr: Transform, from: number, to: number, active?: Node): void {
   const scalar = tr.doc.nodeAt(from);
@@ -494,9 +495,11 @@ export function normalize(tr: Transform, from: number, to: number, active?: Node
   const nodes = tr.doc.type.schema.nodes;
   // The YAML plugin supplies exactly the scalar whose field was left. A list
   // range may include new, still active scalar fields and must not settle them.
-  if (scalar?.type === nodes.yamlScalar && scalar !== active && to === from + scalar.nodeSize &&
-      !(at.parent.type === nodes.yamlPair && at.index() === 0) &&
-      (!scalar.attrs.spelling || scalar.attrs.spelling.style === 'plain')) {
+  if (
+    scalar?.type === nodes.yamlScalar && scalar !== active && to === from + scalar.nodeSize &&
+    !(at.parent.type === nodes.yamlPair && at.index() === 0) &&
+    (!scalar.attrs.spelling || scalar.attrs.spelling.style === 'plain')
+  ) {
     const inFlowSeq = at.parent.type === nodes.yamlSequence &&
       (at.parent.attrs.flow === true || inFlowYAMLCollection(tr.doc, from));
     // A flow sequence cannot hold an empty unquoted `null` slot (`[one, ]`); keep an untouched empty string as `string`.
@@ -510,14 +513,14 @@ export function normalize(tr: Transform, from: number, to: number, active?: Node
   const flowCollections: number[] = [];
   tr.doc.nodesBetween(from, to, (node, position, parent) => {
     if (node.type === nodes.table && node.attrs.alignments.length !== (node.firstChild?.childCount ?? 0)) {
-      update(tr, position,
-        {
-          alignments: Array.from({ length: node.firstChild?.childCount ?? 0 },
-            (_, column) => node.attrs.alignments[column] ?? null)
-        });
+      update(tr, position, {
+        alignments: Array.from({ length: node.firstChild?.childCount ?? 0 }, (_, column) => node.attrs.alignments[column] ?? null),
+      });
     }
-    if ((node.type === nodes.yamlMapping || node.type === nodes.yamlSequence) && !node.attrs.flow &&
-        (parent?.type !== nodes.yamlFrontMatter && node.childCount === 0 || inFlowYAMLCollection(tr.doc, position))) {
+    if (
+      (node.type === nodes.yamlMapping || node.type === nodes.yamlSequence) && !node.attrs.flow &&
+      (parent?.type !== nodes.yamlFrontMatter && node.childCount === 0 || inFlowYAMLCollection(tr.doc, position))
+    ) {
       flowCollections.push(position);
     }
     if (node.type.isInGroup('list')) {
@@ -529,9 +532,11 @@ export function normalize(tr: Transform, from: number, to: number, active?: Node
   for (const position of flowCollections) update(tr, position, { flow: true });
   const emptyFlowNulls: number[] = [];
   tr.doc.nodesBetween(from, to, (node, position, parent) => {
-    if (node.type === nodes.yamlScalar && node !== active && node.attrs.tag === 'null' &&
-        node.content.size === 0 && parent?.type === nodes.yamlSequence &&
-        (parent.attrs.flow === true || inFlowYAMLCollection(tr.doc, position))) {
+    if (
+      node.type === nodes.yamlScalar && node !== active && node.attrs.tag === 'null' &&
+      node.content.size === 0 && parent?.type === nodes.yamlSequence &&
+      (parent.attrs.flow === true || inFlowYAMLCollection(tr.doc, position))
+    ) {
       emptyFlowNulls.push(position);
     }
   });
@@ -543,11 +548,9 @@ export function normalize(tr: Transform, from: number, to: number, active?: Node
     const item = point.nodeAfter;
     if (!item) continue;
     const neighbor = point.nodeBefore ?? point.parent.maybeChild(point.index() + 1);
-    setAttributes(tr, position,
-      {
-        spelling: itemSpelling(neighbor, point.parent, point.index(), item.attrs.spelling, true,
-          item.attrs.spelling?.marker)
-      });
+    setAttributes(tr, position, {
+      spelling: itemSpelling(neighbor, point.parent, point.index(), item.attrs.spelling, true, item.attrs.spelling?.marker),
+    });
   }
   const start = tr.steps.length;
   for (const point of [...points].sort((a, b) => b - a))
@@ -586,7 +589,6 @@ export function outerMargin(node: Node): string {
  * source ranges and added when mapping retained document positions into `text`.
  * Returns the authored text position map; the caller places its selection through that map.
  */
-export function realize(tr: Transform, pos: number, blocks: readonly BlockSyntax[], text: string, offset = 0,
-  keep?: Shape.Range): PositionMapping {
+export function realize(tr: Transform, pos: number, blocks: readonly BlockSyntax[], text: string, offset = 0, keep?: Shape.Range): PositionMapping {
   return realizeParagraph(tr, pos, blocks, text, offset, keep);
 }

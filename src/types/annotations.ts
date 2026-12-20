@@ -5,20 +5,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { Fragment, type MarkType, type Schema } from 'prosemirror-model';
 import type { DOMNode } from '../editor/dom.js';
-import {
-  BackslashEscapeSyntax, CharacterReferenceSyntax, FootnoteReferenceSyntax,
-  TagSyntax, WikilinkSyntax,
-  type Frontier, type Parser, type Syntax,
-} from '../syntax/index.js';
-import { Fragment, type Schema, type MarkType } from 'prosemirror-model';
+import { BackslashEscapeSyntax, CharacterReferenceSyntax, FootnoteReferenceSyntax, type Frontier, type Parser, type Syntax, TagSyntax, WikilinkSyntax } from '../syntax/index.js';
 
 /** The tree carried beside clipboard HTML preserves open slice edges. */
 export const treeAttribute = 'data-kagami-tree';
 
 /** Blocks whose rendered HTML carries their complete Markdown source. */
 export const annotatedBlockKinds: ReadonlySet<string> = new Set([
-  'callout', 'linkReferenceDefinition', 'footnoteDefinition',
+  'callout',
+  'linkReferenceDefinition',
+  'footnoteDefinition',
 ]);
 
 export type AnnotationMode = 'atxHeading' | 'tableCell';
@@ -28,7 +26,7 @@ export type AnnotationValue = {
   to: number;
   source: string;
   display: string;
-} & ({ kind: 'footnoteLabel'; identifier: string } | { kind: 'wikilink' | 'tag' });
+} & ({ kind: 'footnoteLabel'; identifier: string; } | { kind: 'wikilink' | 'tag'; });
 
 /** Source and structure carried beside rendered HTML. */
 export interface CarriedTree {
@@ -38,7 +36,10 @@ export interface CarriedTree {
 
 /** Read complete source annotations, or find the complete annotations in copied inline text. */
 export function readAnnotation(
-  source: string, kind: string, parser: Parser, mode: AnnotationMode = 'atxHeading',
+  source: string,
+  kind: string,
+  parser: Parser,
+  mode: AnnotationMode = 'atxHeading',
   identifier?: string,
 ): Syntax | undefined {
   const reading = parser.transduce(source, {
@@ -56,8 +57,7 @@ export function readAnnotation(
 
 /** A copied mark may be truncated. The reader proves a complete construct in the selected
  * characters; the original frontier marks prove that it had semantic presentation there. */
-export function readFragmentAnnotations(content: Fragment, parser: Parser,
-  mode: AnnotationMode): Map<number, AnnotationValue> {
+export function readFragmentAnnotations(content: Fragment, parser: Parser, mode: AnnotationMode): Map<number, AnnotationValue> {
   return new AnnotationContext(content, parser, mode).read();
 }
 
@@ -108,8 +108,7 @@ class AnnotationContext {
   pieces: Piece[] = [];
   footnotes = new Set<string>();
 
-  constructor(readonly content: Fragment, readonly parser: Parser,
-    readonly mode: AnnotationMode) {}
+  constructor(readonly content: Fragment, readonly parser: Parser, readonly mode: AnnotationMode) {}
 
   read(): Map<number, AnnotationValue> {
     const result = new Map<number, AnnotationValue>();
@@ -138,8 +137,10 @@ class AnnotationContext {
       if (!this.pieces.some(piece => piece.to > node.start && piece.from < node.end && piece.marks.includes(mark)))
         continue;
       const value = {
-        from: node.start, to: node.end,
-        source: this.portable(node, reading.frontier), display: this.display(node),
+        from: node.start,
+        to: node.end,
+        source: this.portable(node, reading.frontier),
+        display: this.display(node),
       };
       if (node instanceof FootnoteReferenceSyntax)
         result.set(node.start, { ...value, kind: 'footnoteLabel', identifier: node.identifier });

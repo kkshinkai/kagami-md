@@ -5,24 +5,82 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  ATXClosingSequenceSyntax, ATXHeadingSyntax, AutolinkSyntax, BackslashEscapeSyntax, BlockQuoteSyntax, BlockSyntax,
-  BulletListSyntax, CalloutDeclarationSyntax, CalloutSyntax, CharacterReferenceSyntax, ClauseSyntax,
-  CodeSpanSyntax, CollapsedReferenceLinkSyntax, DelimitedSyntax, DelimiterTokenSyntax,
-  EmojiShortcodeSyntax, FootnoteDefinitionSyntax, FootnoteReferenceSyntax, FrontMatterSyntax,
-  HardLineBreakSyntax, HeadingSyntax, HTMLCommentSyntax, HTMLLineBreakSyntax, HTMLImageSyntax,
-  HTMLTagBlockSyntax, ImageSyntax, IndentedCodeBlockSyntax, InlineClauseSyntax, InlineFieldClauseSyntax,
-  InlineLinkSyntax, InlineMathSyntax, LinkDestinationSyntax, LinkReferenceDefinitionSyntax, LinkLabelSyntax,
-  LinkSyntax, LinkTitleStartSyntax, LinkTitleSyntax, ListItemSyntax, LiteralAutolinkSyntax, LiteralBlockSyntax,
-  OrderedListSyntax, PendingATXHeadingMarkerSyntax, PendingBlockQuoteMarkerSyntax,
-  PendingCodeFenceSyntax, PendingFootnoteLabelSyntax, PendingHTMLBlockSyntax, PendingListMarkerSyntax,
-  PendingMathFenceSyntax, PendingSetextUnderlineSyntax, PendingTableSyntax, PendingThematicBreakSyntax,
-  RawFrontMatterSyntax, RawHTMLSyntax, SoftLineBreakSyntax, StringFieldClauseSyntax, TableRowSyntax, TableSyntax,
-  TagSyntax, TaskMarkerSyntax, TextBlockSyntax, ThematicBreakSyntax, TokenSyntax, TriviaTokenSyntax,
-  WikiEmbedSyntax, WikilinkSyntax, YAMLFrontMatterSyntax, YAMLMappingSyntax, YAMLNodeSyntax, YAMLScalarSyntax,
-  YAMLSequenceSyntax, type Frontier, type ReferenceLabels, type Syntax,
-} from '../syntax/index.js';
 import { Fragment, type Mark, type Node, type Schema } from 'prosemirror-model';
+import {
+  ATXClosingSequenceSyntax,
+  ATXHeadingSyntax,
+  AutolinkSyntax,
+  BackslashEscapeSyntax,
+  BlockQuoteSyntax,
+  BlockSyntax,
+  BulletListSyntax,
+  CalloutDeclarationSyntax,
+  CalloutSyntax,
+  CharacterReferenceSyntax,
+  ClauseSyntax,
+  CodeSpanSyntax,
+  CollapsedReferenceLinkSyntax,
+  DelimitedSyntax,
+  DelimiterTokenSyntax,
+  EmojiShortcodeSyntax,
+  FootnoteDefinitionSyntax,
+  FootnoteReferenceSyntax,
+  type Frontier,
+  FrontMatterSyntax,
+  HardLineBreakSyntax,
+  HeadingSyntax,
+  HTMLCommentSyntax,
+  HTMLImageSyntax,
+  HTMLLineBreakSyntax,
+  HTMLTagBlockSyntax,
+  ImageSyntax,
+  IndentedCodeBlockSyntax,
+  InlineClauseSyntax,
+  InlineFieldClauseSyntax,
+  InlineLinkSyntax,
+  InlineMathSyntax,
+  LinkDestinationSyntax,
+  LinkLabelSyntax,
+  LinkReferenceDefinitionSyntax,
+  LinkSyntax,
+  LinkTitleStartSyntax,
+  LinkTitleSyntax,
+  ListItemSyntax,
+  LiteralAutolinkSyntax,
+  LiteralBlockSyntax,
+  OrderedListSyntax,
+  PendingATXHeadingMarkerSyntax,
+  PendingBlockQuoteMarkerSyntax,
+  PendingCodeFenceSyntax,
+  PendingFootnoteLabelSyntax,
+  PendingHTMLBlockSyntax,
+  PendingListMarkerSyntax,
+  PendingMathFenceSyntax,
+  PendingSetextUnderlineSyntax,
+  PendingTableSyntax,
+  PendingThematicBreakSyntax,
+  RawFrontMatterSyntax,
+  RawHTMLSyntax,
+  type ReferenceLabels,
+  SoftLineBreakSyntax,
+  StringFieldClauseSyntax,
+  type Syntax,
+  TableRowSyntax,
+  TableSyntax,
+  TagSyntax,
+  TaskMarkerSyntax,
+  TextBlockSyntax,
+  ThematicBreakSyntax,
+  TokenSyntax,
+  TriviaTokenSyntax,
+  WikiEmbedSyntax,
+  WikilinkSyntax,
+  YAMLFrontMatterSyntax,
+  YAMLMappingSyntax,
+  YAMLNodeSyntax,
+  YAMLScalarSyntax,
+  YAMLSequenceSyntax,
+} from '../syntax/index.js';
 import { editorSpelling, editorType } from './tree.js';
 
 /** Read blocks into a fragment, preserving their source spelling. */
@@ -70,8 +128,7 @@ export function parseYAML(syntax: YAMLNodeSyntax, schema: Schema): Node {
 
 /** The source and schema shared by a syntax-to-document walk. */
 class ParseContext {
-  constructor(readonly text: string, readonly schema: Schema,
-    readonly readings?: Map<Node, ReferenceLabels>) {}
+  constructor(readonly text: string, readonly schema: Schema, readonly readings?: Map<Node, ReferenceLabels>) {}
 
   blocks(syntax: readonly BlockSyntax[]): Node[] {
     return syntax.map(block => this.block(block));
@@ -98,8 +155,10 @@ class ParseContext {
       Object.assign(attrs, attributes(syntax.tag, type.spec.attrs), { tag: syntax.tag.type });
     }
     const node = type.createChecked(attrs, content);
-    if (syntax instanceof TextBlockSyntax || syntax instanceof InlineFieldClauseSyntax ||
-        syntax instanceof StringFieldClauseSyntax) this.readings?.set(node, syntax.references);
+    if (
+      syntax instanceof TextBlockSyntax || syntax instanceof InlineFieldClauseSyntax ||
+      syntax instanceof StringFieldClauseSyntax
+    ) this.readings?.set(node, syntax.references);
     return node;
   }
 
@@ -107,9 +166,7 @@ class ParseContext {
     if (syntax instanceof TextBlockSyntax) return this.node(syntax, this.content(syntax.frontier));
     if (syntax instanceof LiteralBlockSyntax) return this.node(syntax, this.literal(syntax.content));
     if (syntax instanceof HTMLTagBlockSyntax) {
-      const text = syntax.tag.frontier.map(piece =>
-        piece.nodes.at(-1)?.type === 'lineEnding' ? '\n' : this.text.slice(piece.start, piece.end)
-      ).join('');
+      const text = syntax.tag.frontier.map(piece => piece.nodes.at(-1)?.type === 'lineEnding' ? '\n' : this.text.slice(piece.start, piece.end)).join('');
       return this.node(syntax, this.literal(text));
     }
     if (syntax instanceof ThematicBreakSyntax) return this.node(syntax, []);
@@ -120,16 +177,13 @@ class ParseContext {
       return this.node(syntax, this.blocks(syntax.children));
     }
     if (syntax instanceof CalloutSyntax) {
-      return this.node(syntax,
-        [this.node(syntax.title, this.content(syntax.title.frontier)), ...this.blocks(syntax.children)]);
+      return this.node(syntax, [this.node(syntax.title, this.content(syntax.title.frontier)), ...this.blocks(syntax.children)]);
     }
     if (syntax instanceof FootnoteDefinitionSyntax) {
-      return this.node(syntax,
-        [this.node(syntax.label, this.content(syntax.label.frontier)), ...this.body(syntax.children)]);
+      return this.node(syntax, [this.node(syntax.label, this.content(syntax.label.frontier)), ...this.body(syntax.children)]);
     }
     if (syntax instanceof LinkReferenceDefinitionSyntax) {
-      const fields: (LinkLabelSyntax | LinkDestinationSyntax
-        | LinkTitleSyntax)[] = [syntax.labelField, syntax.destinationField];
+      const fields: (LinkLabelSyntax | LinkDestinationSyntax | LinkTitleSyntax)[] = [syntax.labelField, syntax.destinationField];
       if (syntax.titleField) fields.push(syntax.titleField);
       return this.node(syntax, fields.map(field => this.node(field, this.content(field.frontier))));
     }
@@ -141,11 +195,14 @@ class ParseContext {
 
   row(syntax: TableRowSyntax, header: boolean): Node {
     const type = header ? this.schema.nodes.tableHeader : this.schema.nodes.tableCell;
-    return this.node(syntax, syntax.children.map(cell => {
-      const paragraph = this.schema.nodes.tableParagraph.createChecked(null, this.content(cell.frontier));
-      this.readings?.set(paragraph, cell.references);
-      return type.createChecked(null, paragraph);
-    }));
+    return this.node(
+      syntax,
+      syntax.children.map(cell => {
+        const paragraph = this.schema.nodes.tableParagraph.createChecked(null, this.content(cell.frontier));
+        this.readings?.set(paragraph, cell.references);
+        return type.createChecked(null, paragraph);
+      }),
+    );
   }
 
   literal(text: string): readonly Node[] {
@@ -163,8 +220,7 @@ class ParseContext {
     if (syntax instanceof YAMLSequenceSyntax)
       return this.node(syntax, syntax.children.map(child => this.yaml(child)));
     if (syntax instanceof YAMLMappingSyntax) {
-      return this.node(syntax,
-        syntax.children.map(pair => this.node(pair, [this.yaml(pair.key), this.yaml(pair.value)])));
+      return this.node(syntax, syntax.children.map(pair => this.node(pair, [this.yaml(pair.key), this.yaml(pair.value)])));
     }
     throw new RangeError(`No YAML conversion for ${syntax.type}`);
   }
@@ -176,8 +232,10 @@ class ParseContext {
     for (const piece of frontier) {
       const marks: Mark[] = [];
       for (const syntax of piece.nodes) {
-        if (syntax instanceof TokenSyntax || syntax instanceof ClauseSyntax ||
-          syntax instanceof InlineClauseSyntax) continue;
+        if (
+          syntax instanceof TokenSyntax || syntax instanceof ClauseSyntax ||
+          syntax instanceof InlineClauseSyntax
+        ) continue;
         let mark = occurrences.get(syntax);
         if (!mark) {
           const type = this.schema.marks[syntax.type];
@@ -219,11 +277,15 @@ function metaChild(node: Syntax, next: Syntax | undefined): boolean {
     return node.type === 'codeSpanPadding' || node.type === 'inlineMathPadding' ||
       node.type === 'resourceWhitespace' || node.type === 'tablePipeEscape';
   }
-  if (node instanceof RawHTMLSyntax || node instanceof HTMLCommentSyntax ||
-      node instanceof HTMLLineBreakSyntax || node instanceof HTMLImageSyntax) return false;
-  if (node instanceof TokenSyntax || node instanceof SoftLineBreakSyntax ||
-      node instanceof LiteralAutolinkSyntax || node instanceof PendingThematicBreakSyntax ||
-      node instanceof PendingSetextUnderlineSyntax) return node.tag !== 'Text';
+  if (
+    node instanceof RawHTMLSyntax || node instanceof HTMLCommentSyntax ||
+    node instanceof HTMLLineBreakSyntax || node instanceof HTMLImageSyntax
+  ) return false;
+  if (
+    node instanceof TokenSyntax || node instanceof SoftLineBreakSyntax ||
+    node instanceof LiteralAutolinkSyntax || node instanceof PendingThematicBreakSyntax ||
+    node instanceof PendingSetextUnderlineSyntax
+  ) return node.tag !== 'Text';
   if (node instanceof ClauseSyntax || node instanceof InlineClauseSyntax) return false;
   if (node instanceof BackslashEscapeSyntax) return next === node.backslash;
   if (node instanceof AutolinkSyntax) return next !== node.address;
@@ -255,9 +317,11 @@ function metaChild(node: Syntax, next: Syntax | undefined): boolean {
     return next === node.delimiterRow ||
       next instanceof DelimiterTokenSyntax && next.type === 'tableCellDivider';
   if (node instanceof PendingHTMLBlockSyntax) return false;
-  if (node instanceof CharacterReferenceSyntax || node instanceof EmojiShortcodeSyntax ||
-      node instanceof ImageSyntax || node instanceof TaskMarkerSyntax ||
-      node instanceof CalloutDeclarationSyntax || node instanceof ATXClosingSequenceSyntax ||
-    node instanceof LinkTitleStartSyntax) return true;
+  if (
+    node instanceof CharacterReferenceSyntax || node instanceof EmojiShortcodeSyntax ||
+    node instanceof ImageSyntax || node instanceof TaskMarkerSyntax ||
+    node instanceof CalloutDeclarationSyntax || node instanceof ATXClosingSequenceSyntax ||
+    node instanceof LinkTitleStartSyntax
+  ) return true;
   throw new RangeError(`Unclassified frontier node: ${node.type}`);
 }

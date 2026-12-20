@@ -5,22 +5,23 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { Node } from 'prosemirror-model';
+import { type Command, type EditorState, PluginKey, TextSelection, type Transaction } from 'prosemirror-state';
 import { walkInline } from '../parse/inline.js';
 import { compositionState } from '../state/input.js';
-import {
-  DelimitedSyntax, LinkSyntax, Syntax, type Bindings, type Parser, type Phrasing,
-} from '../syntax/index.js';
-import type { Node } from 'prosemirror-model';
-import { PluginKey, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state';
+import { type Bindings, DelimitedSyntax, LinkSyntax, type Parser, type Phrasing, Syntax } from '../syntax/index.js';
 
+import { fieldSource, readField } from '../parse/field.js';
 import { BindingState } from '../state/bindings.js';
-import { getParser } from '../state/parser.js';
-import { readField, fieldSource } from '../parse/field.js';
-import { inlineBody, inlineFormat, inlineFormats, type InlineBranch, type InlineFormat } from './inlineformat.js';
 import { isolateHistory } from '../state/history.js';
+import { getParser } from '../state/parser.js';
+import { inlineBody, type InlineBranch, type InlineFormat, inlineFormat, inlineFormats } from './inlineformat.js';
 import { MarkRange } from './markrange.js';
 
-interface FormattingRange { readonly from: number; readonly to: number }
+interface FormattingRange {
+  readonly from: number;
+  readonly to: number;
+}
 
 /** A typing preference and the source framing it owns. */
 export interface FormattingSession extends FormattingRange {
@@ -50,8 +51,13 @@ export function keepsFormattedSourceRendered(state: EditorState): boolean {
 }
 
 type FormatAction = 'toggle' | 'add' | 'remove';
-interface Field { pos: number; target: MarkRange }
-interface ChangedField extends Field { change: MarkRange.Change }
+interface Field {
+  pos: number;
+  target: MarkRange;
+}
+interface ChangedField extends Field {
+  change: MarkRange.Change;
+}
 
 /**
  * Change the Markdown behind an inline format. Toggle removes a format only
@@ -69,8 +75,10 @@ export function toggleMark(format: InlineFormat, action: FormatAction = 'toggle'
     const fields = new SelectedFields(state, format).read();
     if (!fields.length) return false;
     const previous = formattingPluginKey.getState(state)?.session;
-    if (state.selection instanceof TextSelection && state.selection.empty &&
-        fields.every(field => field.target.coverage === 'none')) {
+    if (
+      state.selection instanceof TextSelection && state.selection.empty &&
+      fields.every(field => field.target.coverage === 'none')
+    ) {
       const field = fields[0]!;
       const offset = state.selection.from - field.pos - 1;
       if (!blankPosition(field.target.analysis.children, offset)) return false;
@@ -79,10 +87,13 @@ export function toggleMark(format: InlineFormat, action: FormatAction = 'toggle'
       const formats = changeSet(prior, format, enabled);
       const excluded = changeSet(previous?.excluded ?? [], format, !enabled);
       const session: FormattingSession = {
-        from: state.selection.from, to: state.selection.to, formats, excluded, framing: [],
+        from: state.selection.from,
+        to: state.selection.to,
+        formats,
+        excluded,
+        framing: [],
       };
-      dispatch?.(isolateHistory(state.tr).setMeta(formattingPluginKey,
-        { kind: 'command', session } satisfies FormattingMeta));
+      dispatch?.(isolateHistory(state.tr).setMeta(formattingPluginKey, { kind: 'command', session } satisfies FormattingMeta));
       return true;
     }
     const eligible = fields.filter(field => field.target.coverage !== 'none');
@@ -99,8 +110,7 @@ export function toggleMark(format: InlineFormat, action: FormatAction = 'toggle'
     const tr = applyChanges(state.tr, changes);
     const formats = changeSet(previous?.formats ?? [], format, enabled);
     const session = fields.length === 1 && formats.length
-      ? captureFormattingSession(tr.doc, tr.selection.from, tr.selection.to, getParser(state),
-        BindingState.after(BindingState.get(state), tr), formats) : null;
+      ? captureFormattingSession(tr.doc, tr.selection.from, tr.selection.to, getParser(state), BindingState.after(BindingState.get(state), tr), formats) : null;
     dispatch(isolateHistory(tr).setMeta(formattingPluginKey, { kind: 'command', session } satisfies FormattingMeta));
     return true;
   };
@@ -162,8 +172,7 @@ class SelectedFields {
     }
     this.fields.set(pos, {
       pos,
-      target: new MarkRange({ value, children: reading.children }, from, to, this.format, mode, this.parser,
-        this.bindings),
+      target: new MarkRange({ value, children: reading.children }, from, to, this.format, mode, this.parser, this.bindings),
     });
   }
 }
@@ -173,8 +182,10 @@ const words = new Intl.Segmenter(undefined, { granularity: 'word' });
 function formatsAt(nodes: readonly Syntax[], offset: number): InlineFormat[] {
   const result: InlineFormat[] = [];
   walkInline(nodes, node => {
-    if (offset < node.start || offset > node.end ||
-        !(node instanceof DelimitedSyntax || node instanceof LinkSyntax)) return false;
+    if (
+      offset < node.start || offset > node.end ||
+      !(node instanceof DelimitedSyntax || node instanceof LinkSyntax)
+    ) return false;
     const body = inlineBody(node);
     if (offset < body.from || offset > body.to) return false;
     const format = inlineFormat(node);
@@ -206,8 +217,10 @@ function blankPosition(nodes: readonly Syntax[], offset: number): boolean {
   let blank = true;
   walkInline(nodes, node => {
     if (offset < node.start || offset > node.end) return false;
-    if ((node instanceof DelimitedSyntax || node instanceof LinkSyntax) &&
-        (inlineFormat(node) || node instanceof LinkSyntax)) {
+    if (
+      (node instanceof DelimitedSyntax || node instanceof LinkSyntax) &&
+      (inlineFormat(node) || node instanceof LinkSyntax)
+    ) {
       const body = inlineBody(node);
       if (offset < body.from || offset > body.to) blank = false;
       return blank;
@@ -251,7 +264,7 @@ export function captureFormattingSession(
   parser: Parser,
   environment: Bindings,
   formats: readonly InlineFormat[],
-  excluded: readonly InlineFormat[] = []
+  excluded: readonly InlineFormat[] = [],
 ): FormattingSession | null {
   const $from = doc.resolve(from);
   if (!$from.sameParent(doc.resolve(to)) || !formattingMode($from.parent)) return null;
@@ -271,7 +284,8 @@ export function captureFormattingSession(
   return {
     from: Math.min(from, ...frames.map(frame => start + frame.start)),
     to: Math.max(to, ...frames.map(frame => start + frame.end)),
-    formats, excluded,
+    formats,
+    excluded,
     framing: frames.flatMap(frame => [
       { from: start + frame.start, to: start + inlineBody(frame).from },
       { from: start + inlineBody(frame).to, to: start + frame.end },

@@ -6,7 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** A ProseMirror position, distinct from a physical source offset. */
-export type EditorLoc = number & { readonly __editorLoc: unique symbol };
+export type EditorLoc = number & { readonly __editorLoc: unique symbol; };
 
 /** A UTF-16 offset in the LF-normalized source. */
-export type SourceLoc = number & { readonly __sourceLoc: unique symbol };
+export type SourceLoc = number & { readonly __sourceLoc: unique symbol; };

@@ -5,9 +5,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { defineConfig, type Plugin } from 'vite';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { defineConfig, type Plugin } from 'vite';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 const external = new Set(Object.keys(pkg.dependencies));
@@ -39,10 +39,16 @@ function styleLicenses(): Plugin {
 export default defineConfig({
   plugins: [styleLicenses()],
   build: {
-    outDir: 'dist', emptyOutDir: true, sourcemap: true, cssCodeSplit: true, license: { fileName: licenseFile },
+    outDir: 'dist',
+    emptyOutDir: true,
+    sourcemap: true,
+    cssCodeSplit: true,
+    license: { fileName: licenseFile },
     lib: {
       entry: { 'kagami-md': 'src/index.ts' },
-      formats: ['es'], fileName: (_format, entry) => `${entry}.js`, cssFileName: 'styles',
+      formats: ['es'],
+      fileName: (_format, entry) => `${entry}.js`,
+      cssFileName: 'styles',
     },
     rollupOptions: {
       input: { 'kagami-md': 'src/index.ts', styles: 'src/styles.css' },

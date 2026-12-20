@@ -6,15 +6,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node, ResolvedPos } from 'prosemirror-model';
-import { NodeSelection, Plugin, TextSelection, type PluginView, type Selection } from 'prosemirror-state';
+import { NodeSelection, Plugin, type PluginView, type Selection, TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { nodeView } from '../editor/blockview.js';
-import { getSelection, type DOMNode } from '../editor/dom.js';
+import { type DOMNode, getSelection } from '../editor/dom.js';
 import { beginOwnedPointerSelection, endOwnedPointerSelection } from '../editor/selection.js';
-import { normalizationKey, type NormalizationChange } from '../state/normalization.js';
-import {
-  BlockSelection, blockAtPosition, selectableBlocks, type SelectableBlock,
-} from '../state/selection.js';
+import { type NormalizationChange, normalizationKey } from '../state/normalization.js';
+import { blockAtPosition, BlockSelection, type SelectableBlock, selectableBlocks } from '../state/selection.js';
 import { schema } from '../types/schema.js';
 import { entryAt, isFlowCollection, type ValuePosition, type YAMLEntry } from './frontmatter.js';
 import { scalarDOM } from './propertyview.js';
@@ -27,7 +25,7 @@ function intervalDistance(value: number, min: number, max: number): number {
 }
 
 /** A visual row of elements whose vertical spans overlap cleanly. */
-interface VisualRow<T extends { readonly rect: DOMRect }> {
+interface VisualRow<T extends { readonly rect: DOMRect; }> {
   top: number;
   bottom: number;
   commonTop: number;
@@ -36,7 +34,7 @@ interface VisualRow<T extends { readonly rect: DOMRect }> {
 }
 
 /** Group measured boxes into left-to-right visual rows ordered from top to bottom. */
-export function groupVisualRows<T extends { readonly rect: DOMRect }>(items: readonly T[]): VisualRow<T>[] {
+export function groupVisualRows<T extends { readonly rect: DOMRect; }>(items: readonly T[]): VisualRow<T>[] {
   const sorted = items.slice().sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
   const rows: VisualRow<T>[] = [];
   for (const item of sorted) {
@@ -65,7 +63,7 @@ export function groupVisualRows<T extends { readonly rect: DOMRect }>(items: rea
 }
 
 /** Pick the item in a visual row nearest horizontally to `x`. */
-export function closestInVisualRow<T extends { readonly rect: DOMRect }>(items: readonly T[], x: number): T {
+export function closestInVisualRow<T extends { readonly rect: DOMRect; }>(items: readonly T[], x: number): T {
   let best = items[0]!;
   let bestDist = Infinity;
   let bestCenterDist = Infinity;
@@ -166,8 +164,10 @@ class FrontmatterInput implements PluginView {
     const first = view.state.doc.firstChild;
     const session = this.session;
     if (!session) {
-      if (first?.type.isInGroup('frontMatter') && Math.min($anchor.pos, $head.pos) < first.nodeSize &&
-          !$anchor.sameParent($head)) {
+      if (
+        first?.type.isInGroup('frontMatter') && Math.min($anchor.pos, $head.pos) < first.nodeSize &&
+        !$anchor.sameParent($head)
+      ) {
         return view.state.selection;
       }
       return null;
@@ -188,8 +188,10 @@ class FrontmatterInput implements PluginView {
   /** Start either a body-origin or YAML-origin drag session, or handle Shift+click region clamping. */
   mouseDown(event: MouseEvent): false {
     this.stop();
-    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey ||
-        event.defaultPrevented || !this.view.editable || this.view.composing) {
+    if (
+      event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey ||
+      event.defaultPrevented || !this.view.editable || this.view.composing
+    ) {
       return false;
     }
     const doc = this.view.state.doc;
@@ -197,9 +199,11 @@ class FrontmatterInput implements PluginView {
     if (!first?.type.isInGroup('frontMatter')) return false;
     const target = event.target as Element | null;
     if (!target || !this.view.dom.contains(target)) return false;
-    if (target.closest(
-      'button, input, textarea, select, a, [role="button"], .frontmatter-header, .md-frontmatter-yaml-source, .md-yaml-add',
-    )) {
+    if (
+      target.closest(
+        'button, input, textarea, select, a, [role="button"], .frontmatter-header, .md-frontmatter-yaml-source, .md-yaml-add',
+      )
+    ) {
       return false;
     }
     const frontmatterDOM = this.view.nodeDOM(0) as HTMLElement | null;
@@ -482,12 +486,15 @@ class FrontmatterInput implements PluginView {
       const pointer = normalizationKey.getState(this.view.state);
       const tr = this.view.state.tr.setSelection(clampedSel).setMeta('addToHistory', false);
       if (needsOwn) {
-        tr.setMeta(normalizationKey, {
-          isPointerActive: true,
-          isPointerSelecting: true,
-          modelOwned: true,
-          presentationId: (pointer?.presentationId ?? 0) + 1,
-        } satisfies NormalizationChange);
+        tr.setMeta(
+          normalizationKey,
+          {
+            isPointerActive: true,
+            isPointerSelecting: true,
+            modelOwned: true,
+            presentationId: (pointer?.presentationId ?? 0) + 1,
+          } satisfies NormalizationChange,
+        );
       }
       this.view.dispatch(tr);
     }
@@ -555,15 +562,19 @@ class FrontmatterInput implements PluginView {
       this.dragInsideStartScalar(session, event);
       return;
     }
-    if (event.clientY < frontmatterRect.bottom && !session.startScalarEl &&
-        this.inBoundsElement(session.boundsEl, hitEl, event.clientX, event.clientY)) {
+    if (
+      event.clientY < frontmatterRect.bottom && !session.startScalarEl &&
+      this.inBoundsElement(session.boundsEl, hitEl, event.clientX, event.clientY)
+    ) {
       return;
     }
     const headBlock = this.resolveYAMLHeadBlock(event, frontmatterRect);
     if (!headBlock) return;
-    if (!session.owned && session.startScalarEl &&
-        event.clientY >= frontmatterRect.top && event.clientY < frontmatterRect.bottom &&
-        headBlock.from === session.anchorBlock.from) {
+    if (
+      !session.owned && session.startScalarEl &&
+      event.clientY >= frontmatterRect.top && event.clientY < frontmatterRect.bottom &&
+      headBlock.from === session.anchorBlock.from
+    ) {
       if (!crossedPairField(this.view, session.anchorBlock, session.startScalarPos, event.clientX)) return;
     }
     if (!session.owned) {

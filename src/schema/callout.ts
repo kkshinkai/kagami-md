@@ -5,31 +5,28 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { routeHistoryKey } from '../editor/input.js';
-import { canRunCommand } from '../state/input.js';
 import type { Node } from 'prosemirror-model';
-import { Plugin, Selection, TextSelection, type Command as PMCommand, type EditorState, type Transaction } from 'prosemirror-state';
+import { type Command as PMCommand, type EditorState, Plugin, Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import type { EditorView, ViewMutationRecord } from 'prosemirror-view';
-import { CalloutDeclarationSyntax, type Parser } from '../syntax/index.js';
-import { CompletionField } from './completionfield.js';
+import { type BlockView, type HandleTarget, nodeView, registerBlockView, registerNodeView } from '../editor/blockview.js';
 import type { DOMNode } from '../editor/dom.js';
 import type { KagamiMD } from '../editor/editor.js';
+import { routeHistoryKey } from '../editor/input.js';
 import { PluginDesc } from '../editor/plugin.js';
-import { elementRect, syncControlExpanded, unregisteredControl, type RegisteredControl } from '../editor/widget.js';
-import type { EditorLoc } from '../source/index.js';
-import { insert, keptShape, remove, reshape, split, update, type Shape } from '../transform/transform.js';
 import { triggerRange, type TriggerSource } from '../editor/trigger.js';
-import {
-  nodeView, registerNodeView, registerBlockView, type BlockView,
-  type HandleTarget
-} from '../editor/blockview.js';
-import { BindingState } from '../state/bindings.js';
-import { getParser } from '../state/parser.js';
+import { elementRect, type RegisteredControl, syncControlExpanded, unregisteredControl } from '../editor/widget.js';
 import { readField } from '../parse/field.js';
+import type { EditorLoc } from '../source/index.js';
+import { BindingState } from '../state/bindings.js';
 import { type CorrectionFields } from '../state/correction.js';
-import { realizeCalloutTitle } from '../transform/realize.js';
+import { canRunCommand } from '../state/input.js';
+import { getParser } from '../state/parser.js';
 import { mapTextSelection } from '../state/selection.js';
+import { CalloutDeclarationSyntax, type Parser } from '../syntax/index.js';
+import { realizeCalloutTitle } from '../transform/realize.js';
+import { insert, keptShape, remove, reshape, type Shape, split, update } from '../transform/transform.js';
 import { schema } from '../types/schema.js';
+import { CompletionField } from './completionfield.js';
 
 /** Callout frames, editable titles, and declaration completion. */
 export function callout(): PluginDesc[] {
@@ -83,8 +80,7 @@ export const calloutLabels: Record<KagamiMD.CalloutType, string> = {
 
 /** 24x24 SVG stroke path data rendered inside each callout heading button and menu item. */
 export const calloutIcons: Record<KagamiMD.CalloutType, string> = {
-  note:
-    '<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 8h7" /><path d="M8 12h6" /><path d="M11 16h5" />',
+  note: '<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 8h7" /><path d="M8 12h6" /><path d="M11 16h5" />',
   tip: '<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /><path d="M20 2v4" /><path d="M22 4h-4" /><circle cx="4" cy="20" r="2" />',
   important: '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /><path d="M12 15h.01" /><path d="M12 7v4" />',
   warning: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" />',
@@ -135,8 +131,7 @@ export const calloutTriggerSource: TriggerSource = {
     const source = field.replace(prompt.from, prompt.to, replacement);
     if (source === null) return null;
     const declaration = field.parse(source, true).find(node => node instanceof CalloutDeclarationSyntax);
-    const valid =
-      prompt.from === field.start &&
+    const valid = prompt.from === field.start &&
       declaration instanceof CalloutDeclarationSyntax &&
       declaration.calloutType === value &&
       source.slice(declaration.start, declaration.closing.end) === marker;
@@ -210,8 +205,10 @@ export const enterCallout: PMCommand = (state, dispatch) => {
     dispatch(tr.scrollIntoView());
     return true;
   }
-  if (!selection.empty || $from.depth < 2 || $from.parent.type !== schema.nodes.paragraph ||
-      $from.node(-1).type !== schema.nodes.callout) {
+  if (
+    !selection.empty || $from.depth < 2 || $from.parent.type !== schema.nodes.paragraph ||
+    $from.node(-1).type !== schema.nodes.callout
+  ) {
     return false;
   }
   if (!dispatch) return true;
@@ -260,8 +257,7 @@ function keptCalloutBody(callout: Node, calloutPos: number): Shape[] {
 function convertQuoteToCallout(state: EditorState, quotePos: number, type: KagamiMD.CalloutType): Transaction {
   const quote = state.doc.nodeAt(quotePos)!;
   const firstChild = quote.firstChild!;
-  const isEmptyQuote =
-    quote.childCount === 1 &&
+  const isEmptyQuote = quote.childCount === 1 &&
     firstChild.type === schema.nodes.paragraph &&
     firstChild.content.size === 0;
   // On an empty `>` quote (`quotePos + 1` paragraph start, `+ 1` text start), adopt that single
@@ -277,12 +273,13 @@ function convertQuoteToCallout(state: EditorState, quotePos: number, type: Kagam
     quote.forEach((child, offset) => children.push(keptShape(child, quotePos + 1 + offset)));
   }
   const tr = state.tr;
-  mapTextSelection(tr, range => reshape(tr, quotePos, quotePos + quote.nodeSize, [{
-    kind: 'children',
-    type: schema.nodes.callout,
-    meaning: { calloutType: type },
-    children,
-  }], range));
+  mapTextSelection(tr, range =>
+    reshape(tr, quotePos, quotePos + quote.nodeSize, [{
+      kind: 'children',
+      type: schema.nodes.callout,
+      meaning: { calloutType: type },
+      children,
+    }], range));
   return tr;
 }
 
@@ -291,8 +288,7 @@ function convertCalloutToQuote(state: EditorState, calloutPos: number): Transact
   const callout = state.doc.nodeAt(calloutPos)!;
   const title = callout.firstChild!;
   const emptyTitle = title.content.size === 0;
-  const collapsedInEmptyTitle =
-    emptyTitle &&
+  const collapsedInEmptyTitle = emptyTitle &&
     state.selection instanceof TextSelection &&
     state.selection.empty &&
     state.selection.from === calloutPos + 2;
@@ -318,8 +314,7 @@ function convertCalloutToQuote(state: EditorState, calloutPos: number): Transact
       type: schema.nodes.blockQuote,
       meaning: {},
       children,
-    }], range),
-  );
+    }], range));
   // If the first remaining body node is an atomic block (for example `thematicBreak`), `map`
   // jumps to a later kept range or leaves the caret before it; select nearest valid position forward.
   if (collapsedInEmptyTitle) tr.setSelection(Selection.near(tr.doc.resolve(calloutPos + 1), 1));
@@ -377,12 +372,13 @@ function splitCalloutTitle(state: EditorState): Transaction | null {
     },
     ...keptCalloutBody(callout, calloutPos),
   ];
-  mapTextSelection(tr, range => reshape(tr, calloutPos, calloutPos + callout.nodeSize, [{
-    kind: 'children',
-    type: schema.nodes.callout,
-    meaning: { calloutType: callout.attrs.calloutType },
-    children,
-  }], range));
+  mapTextSelection(tr, range =>
+    reshape(tr, calloutPos, calloutPos + callout.nodeSize, [{
+      kind: 'children',
+      type: schema.nodes.callout,
+      meaning: { calloutType: callout.attrs.calloutType },
+      children,
+    }], range));
   const updated = tr.doc.nodeAt(calloutPos)!;
   // Place the caret at the start of child 1 (the newly created first body paragraph) right after child 0.
   const firstBodyStart = calloutPos + 1 + updated.firstChild!.nodeSize + 1;

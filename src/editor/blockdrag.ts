@@ -5,34 +5,28 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { DOMNode } from './dom.js';
-import { type Node, Slice } from 'prosemirror-model';
-import { Plugin, Selection, TextSelection, type EditorState } from 'prosemirror-state';
 import { closeHistory } from 'prosemirror-history';
+import { type Node, Slice } from 'prosemirror-model';
+import { type EditorState, Plugin, Selection, TextSelection } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import { canRunCommand } from '../state/input.js';
+import { type BlockRange, BlockSelection, blockStorageRange, commonBlockRange, type SelectableBlock, selectableBlocks, selectedBlocks } from '../state/selection.js';
 import { insert, remove } from '../transform/transform.js';
-import { beginOwnedPointerSelection, endOwnedPointerSelection } from './selection.js';
-import {
-  BlockSelection, blockStorageRange, commonBlockRange, selectedBlocks, selectableBlocks,
-  type BlockRange, type SelectableBlock,
-} from '../state/selection.js';
-import {
-  autoScroll, overlayPoint, positionOverlay, viewportPoint, localScale, unionRects,
-  type Rect
-} from './coords.js';
-import { observeLayout, type LayoutSubscription } from './layout.js';
-import { nodeView, measureBlockBox } from './blockview.js';
-import { BlockSelectionPaint } from './drawselection.js';
-import { BlockHandle } from './blockhandle.js';
 import { BlockGesture } from './blockgesture.js';
+import { BlockHandle } from './blockhandle.js';
+import { measureBlockBox, nodeView } from './blockview.js';
+import { autoScroll, localScale, overlayPoint, positionOverlay, type Rect, unionRects, viewportPoint } from './coords.js';
+import type { DOMNode } from './dom.js';
 import type { DragImage } from './dragimage.js';
+import { BlockSelectionPaint } from './drawselection.js';
+import { type LayoutSubscription, observeLayout } from './layout.js';
+import { beginOwnedPointerSelection, endOwnedPointerSelection } from './selection.js';
 
 /** Install block selection, whitespace brushing, and native block dragging. */
 export function blockDrag(preview: DragImage): Plugin {
   return new Plugin({
     props: {
-      attributes: (state) => ({ 'data-block-selection': String(state.selection instanceof BlockSelection) }),
+      attributes: state => ({ 'data-block-selection': String(state.selection instanceof BlockSelection) }),
       decorations(state) {
         const selection = state.selection;
         if (!(selection instanceof BlockSelection)) return null;
@@ -86,11 +80,11 @@ export function blockDrag(preview: DragImage): Plugin {
         return false;
       },
     },
-    view: (view) => new BlockDragView(view, preview),
+    view: view => new BlockDragView(view, preview),
   });
 }
 
-type Point = { x: number; y: number };
+type Point = { x: number; y: number; };
 type Brush = {
   pointer: number | null;
   anchor: Point;
@@ -133,7 +127,7 @@ class BlockDragView {
     this.gutter.contentEditable = 'false';
     this.gutter.setAttribute('aria-hidden', 'true');
     this.blocks = new BlockLayout(view);
-    this.handle = new BlockHandle(this.blocks, (event) => {
+    this.handle = new BlockHandle(this.blocks, event => {
       const source = this.handle.source();
       if (source && !this.brush) this.drag.start(event, source);
     });
@@ -327,8 +321,7 @@ class BlockDragView {
     const brush = this.brush!;
     brush.mouse = { x: event.clientX, y: event.clientY };
     const anchor = viewportPoint(this.host, brush.anchor);
-    const trailingParagraph =
-      !brush.active &&
+    const trailingParagraph = !brush.active &&
       brush.trailingParagraph &&
       this.isBelowDocument(event) &&
       Math.hypot(event.clientX - anchor.x, event.clientY - anchor.y) < 6 &&
@@ -371,7 +364,7 @@ class BlockDragView {
     const { doc } = this.view.state;
     const last = doc.lastChild;
     const dom = last && (this.view.nodeDOM(doc.content.size - last.nodeSize) as Element | null);
-    return dom?.nodeType == 1 && event.clientY > dom.getBoundingClientRect().bottom;
+    return dom?.nodeType === 1 && event.clientY > dom.getBoundingClientRect().bottom;
   }
   private cancelKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
@@ -508,7 +501,7 @@ function canStartBrush(
 ): boolean {
   const target = event.target as Element | null;
   if (
-    target?.nodeType != 1 ||
+    target?.nodeType !== 1 ||
     event.defaultPrevented ||
     (event.shiftKey && !event.altKey) ||
     (target !== gutter &&
@@ -536,8 +529,7 @@ function canStartBrush(
   // event's actual DOM target also leaves container gaps available, unlike nearest-caret hits.
   if (view.state.doc.resolve(view.posAtDOM(target, 0)).parent.isTextblock) return false;
   const frame = target.closest<HTMLElement>('[data-block-box]');
-  for (let current: HTMLElement | null = target as HTMLElement; current && current !== frame && current !== view.dom;
-       current = current.parentElement) {
+  for (let current: HTMLElement | null = target as HTMLElement; current && current !== frame && current !== view.dom; current = current.parentElement) {
     if (nodeView(current)?.brush === false) return false;
   }
   if (!frame) return true;
@@ -575,9 +567,9 @@ export class BlockLayout {
    * handle's first-line alignment; fixed fields and table cells never become independent blocks. */
   measure(): RenderedBlock[] {
     const view = this.view;
-    return selectableBlocks(view.state.doc).flatMap((block) => {
+    return selectableBlocks(view.state.doc).flatMap(block => {
       const dom = view.nodeDOM(block.from) as HTMLElement | null;
-      if (dom?.nodeType != 1) return [];
+      if (dom?.nodeType !== 1) return [];
       // The owning border box includes marker lanes and descendants, but excludes
       // inter-block margins. Selection, brushing and drop previews use this same boundary.
       const rect = measureBlockBox(view, block);
@@ -600,7 +592,7 @@ export class BlockLayout {
   }
   /** Handle bars sit 2px outside their block; their hit areas stop at reserved text and marker space. */
   lanes(blocks: readonly RenderedBlock[], scale = 1): HandleLane[] {
-    return blocks.map((block) => {
+    return blocks.map(block => {
       const center = block.rect.left - 4 * scale;
       return {
         block,
@@ -613,7 +605,7 @@ export class BlockLayout {
 
   atPoint(lanes: readonly HandleLane[], x: number, y: number): HandleLane | undefined {
     const rows = lanes.filter(({ block }) => y >= block.rect.top && y < block.rect.bottom);
-    const hit = rows.find((lane) => x >= lane.left && x < lane.right);
+    const hit = rows.find(lane => x >= lane.left && x < lane.right);
     if (hit) return hit;
     // In the text, prefer the deepest owner. In its left gutter, use the closest allocated lane.
     // This gives overlapping list/item/paragraph rectangles distinct, continuous hit regions.
@@ -717,8 +709,10 @@ class TextRow {
     const bottom = rect.bottom - (parseFloat(style.borderBottomWidth) + parseFloat(style.paddingBottom)) * scale;
     const line = parseFloat(style.lineHeight);
     return {
-      left: rect.left, right: rect.right, top,
-      bottom: Number.isFinite(line) ? Math.min(bottom, top + line * scale) : bottom
+      left: rect.left,
+      right: rect.right,
+      top,
+      bottom: Number.isFinite(line) ? Math.min(bottom, top + line * scale) : bottom,
     };
   }
 
@@ -736,12 +730,16 @@ class TextRow {
     const dom = node as HTMLElement;
     const style = this.win.getComputedStyle(dom);
     const bounds = dom.getBoundingClientRect();
-    if (style.display === 'none' || style.visibility === 'hidden' || style.fontSize === '0px' ||
-        bounds.height === 0 && /(hidden|clip)/.test(style.overflowY)) return;
+    if (
+      style.display === 'none' || style.visibility === 'hidden' || style.fontSize === '0px' ||
+      bounds.height === 0 && /(hidden|clip)/.test(style.overflowY)
+    ) return;
     if (dom.tagName === 'BR') {
       if (bounds.height) this.fragments.push(bounds);
-    } else if (dom !== this.element &&
-               (dom.contentEditable === 'false' || dom.tagName === 'IMG' || style.display === 'inline-block')) {
+    } else if (
+      dom !== this.element &&
+      (dom.contentEditable === 'false' || dom.tagName === 'IMG' || style.display === 'inline-block')
+    ) {
       if (bounds.height && bounds.width) {
         this.fragments.push(bounds);
         this.hasInk = true;
@@ -759,8 +757,10 @@ function handleAnchor(view: EditorView, block: SelectableBlock): Rect {
   const handle = layout.handle;
   if (!handle) return new TextRow(layout.content!).read();
   switch (handle.kind) {
-    case 'text': return new TextRow(handle.target).read();
-    case 'box': return handle.target.getBoundingClientRect();
+    case 'text':
+      return new TextRow(handle.target).read();
+    case 'box':
+      return handle.target.getBoundingClientRect();
     case 'child':
       return block.children.length ? handleAnchor(view, block.children[0]!) : new TextRow(handle.target).read();
   }

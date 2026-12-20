@@ -25,9 +25,9 @@ type FrontmatterTypeEntry = readonly [valueType: KagamiMD.FrontmatterValueType, 
 type TableAlignmentEntry = readonly [align: KagamiMD.TableAlign, label: string, icon?: string];
 
 /** Table row or column control click event. */
-type TableControlEvent = Extract<KagamiMD.ControlClickEvent, { readonly type: 'table-row' | 'table-column' }>;
+type TableControlEvent = Extract<KagamiMD.ControlClickEvent, { readonly type: 'table-row' | 'table-column'; }>;
 
-const COMPLETION_LABELS: Readonly<Record<KagamiMD.Trigger['type'], { readonly label: string; readonly status: string }>> = {
+const COMPLETION_LABELS: Readonly<Record<KagamiMD.Trigger['type'], { readonly label: string; readonly status: string; }>> = {
   tag: { label: 'Tag suggestions', status: 'No matching tags.' },
   wikilink: { label: 'Wikilink suggestions', status: 'No matching notes.' },
   callout: { label: 'Callout suggestions', status: 'No matching callout types.' },
@@ -305,7 +305,7 @@ class ControlPopupSession extends AbstractDisposable {
   private readonly _owner: KagamiWidgets;
   private readonly _editor: KagamiMD;
   private readonly _event: KagamiMD.ControlClickEvent;
-  private readonly _target: { readonly type: 'control'; readonly controlId: number };
+  private readonly _target: { readonly type: 'control'; readonly controlId: number; };
   private readonly _popup: Popup;
 
   public constructor(
@@ -538,12 +538,12 @@ class ControlPopupSession extends AbstractDisposable {
       ],
       event.type === 'table-column'
         ? TABLE_ALIGNMENTS.map(([align, label, icon]): Menu.Radio => ({
-            type: 'radio',
-            id: `align:${align}`,
-            label,
-            icon,
-            checked: event.align === align,
-          }))
+          type: 'radio',
+          id: `align:${align}`,
+          label,
+          icon,
+          checked: event.align === align,
+        }))
         : [],
       [
         { type: 'action', id: 'copy', label: `Copy ${axis}`, icon: icons.copy },

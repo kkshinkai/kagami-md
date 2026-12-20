@@ -6,10 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MarkType, Node, ResolvedPos } from 'prosemirror-model';
-import {
-  PluginKey, TextSelection, type EditorState, type PluginSpec, type Selection,
-  type Transaction
-} from 'prosemirror-state';
+import { type EditorState, PluginKey, type PluginSpec, type Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import { pendingMarks, schema } from '../types/schema.js';
 
 /** The selection gesture whose original source presentation is still in use. */
@@ -38,16 +35,14 @@ export function normalization(editing: (state: EditorState) => TextSelection | n
   return {
     key: normalizationKey,
     state: {
-      init: () => ({ isPointerActive: false, isPointerSelecting: false, gestureSelection: null,
-        presentationId: 0, modelOwned: false }),
+      init: () => ({ isPointerActive: false, isPointerSelecting: false, gestureSelection: null, presentationId: 0, modelOwned: false }),
       apply: (tr, value, before) => mapGesture(tr, value, before, editing),
     },
   };
 }
 
 /** Carry a gesture's initial presentation through edits until the view releases it. */
-function mapGesture(tr: Transaction, value: NormalizationState, before: EditorState,
-  editing: (state: EditorState) => TextSelection | null): NormalizationState {
+function mapGesture(tr: Transaction, value: NormalizationState, before: EditorState, editing: (state: EditorState) => TextSelection | null): NormalizationState {
   const change = tr.getMeta(normalizationKey) as NormalizationChange | undefined;
   const active = change?.isPointerActive ?? value.isPointerActive;
   // A gesture can start as native text selection and be claimed later (for example,
@@ -57,8 +52,10 @@ function mapGesture(tr: Transaction, value: NormalizationState, before: EditorSt
   // transaction must actually install it. The next click can still place a normal caret.
   const modelOwned = active && (change?.modelOwned ??
     (value.modelOwned || tr.selectionSet && !(tr.selection instanceof TextSelection)));
-  if (!change || change.isPointerActive === undefined && change.isPointerSelecting === undefined &&
-      change.presentationId === undefined) {
+  if (
+    !change || change.isPointerActive === undefined && change.isPointerSelecting === undefined &&
+      change.presentationId === undefined
+  ) {
     const origin = value.isPointerActive || value.isPointerSelecting ? value.gestureSelection : null;
     return { ...value, modelOwned, gestureSelection: origin?.map(tr.doc, tr.mapping) ?? null };
   }
@@ -138,9 +135,11 @@ class Constituents {
       const to = from + piece.nodeSize;
       this.pieces.push({ from, to, meta: piece.marks.some(mark => mark.type.spec.meta === true) });
       for (const mark of piece.marks) {
-        if (mark.type === schema.marks.meta || mark.type === schema.marks.softLineBreak ||
-            mark.type === schema.marks.hardLineBreak || mark.type === schema.marks.atxClosingSequence ||
-            pendingMarks.has(mark.type)) continue;
+        if (
+          mark.type === schema.marks.meta || mark.type === schema.marks.softLineBreak ||
+          mark.type === schema.marks.hardLineBreak || mark.type === schema.marks.atxClosingSequence ||
+          pendingMarks.has(mark.type)
+        ) continue;
         this.add(mark.type, mark.attrs.occurrence, from, to);
       }
     });
@@ -216,8 +215,7 @@ function normalizeEndpoint(cursor: ResolvedPos, end: boolean, shown: Revealing):
   // An end that is at the edge of a constituent's body, with the constituent's markers
   // concealed beside it, is at the edge of the constituent as far as the user can see. An
   // image has no body: it is meta throughout, and an end is not moved over it.
-  const constituent = constituentsAt(new Constituents(cursor.parent).read(), cursor).find(value =>
-    value.body !== null && value.meta.length > 0 && cursor.pos === (end ? value.body.to : value.body.from));
+  const constituent = constituentsAt(new Constituents(cursor.parent).read(), cursor).find(value => value.body !== null && value.meta.length > 0 && cursor.pos === (end ? value.body.to : value.body.from));
   if (!constituent) return cursor.pos;
   // When the constituent was revealed at pointerdown, the user could deliberately select the
   // body without its markers. Keep those exact ends. This asks what revealing asks.

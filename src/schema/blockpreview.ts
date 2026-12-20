@@ -5,18 +5,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { schema } from '../types/schema.js';
-import { CONCEALED, presentationClasses } from '../editor/reveal.js';
 import { DOMSerializer, type Mark, type Node } from 'prosemirror-model';
 import type { EditorView } from 'prosemirror-view';
-import { calloutIcons, calloutLabels } from './callout.js';
-import type { KagamiMD } from '../editor/editor.js';
-import { frontmatterTypeIcons, frontmatterValueType, isFlowCollection } from './frontmatter.js';
-import { createSequenceIndexBadge, entryValueKind, scalarPlaceholder, sequenceIndexDigits } from './propertyview.js';
-import { mathFormulas, mathPreview } from './math.js';
-import { imageWidget, readImages } from './image.js';
-import { selectedBlocks, type BlockRange } from '../state/selection.js';
 import { localScale } from '../editor/coords.js';
+import type { KagamiMD } from '../editor/editor.js';
+import { CONCEALED, presentationClasses } from '../editor/reveal.js';
+import { type BlockRange, selectedBlocks } from '../state/selection.js';
+import { schema } from '../types/schema.js';
+import { calloutIcons, calloutLabels } from './callout.js';
+import { frontmatterTypeIcons, frontmatterValueType, isFlowCollection } from './frontmatter.js';
+import { imageWidget, readImages } from './image.js';
+import { mathFormulas, mathPreview } from './math.js';
+import { createSequenceIndexBadge, entryValueKind, scalarPlaceholder, sequenceIndexDigits } from './propertyview.js';
 
 /** A presentation DOM built from the selected model frontier. */
 export function blockPreview(view: EditorView, range: BlockRange): HTMLElement {
@@ -27,7 +27,7 @@ export function blockPreview(view: EditorView, range: BlockRange): HTMLElement {
 class PreviewContext {
   readonly document: Document;
   readonly win: Window;
-  readonly scale: { x: number; y: number };
+  readonly scale: { x: number; y: number; };
   readonly serializer: DOMSerializer;
   readonly painted = new Set([
     ...presentationClasses,
@@ -79,13 +79,12 @@ class PreviewContext {
   }
 
   textPieces(node: Node, pos: number) {
-    const pieces: { text: string; className: string; style: string }[] = [];
-    for (let offset = 0; offset < node.nodeSize; ) {
+    const pieces: { text: string; className: string; style: string; }[] = [];
+    for (let offset = 0; offset < node.nodeSize;) {
       const at = this.view.domAtPos(pos + offset, 1);
-      const length =
-        at.node.nodeType === 3
-          ? Math.min(node.nodeSize - offset, at.node.textContent!.length - at.offset)
-          : node.nodeSize - offset;
+      const length = at.node.nodeType === 3
+        ? Math.min(node.nodeSize - offset, at.node.textContent!.length - at.offset)
+        : node.nodeSize - offset;
       const classes = new Set<string>();
       let style = '';
       for (
@@ -113,7 +112,7 @@ class PreviewContext {
     const imageNodes = [
       ...(this.original(pos)?.querySelectorAll<HTMLImageElement>('img.md-image-object') ?? []),
     ];
-    const active: { mark: Mark; parent: HTMLElement }[] = [];
+    const active: { mark: Mark; parent: HTMLElement; }[] = [];
     let container = target;
     let offset = 0;
     for (const child of node.content.content) {
@@ -146,7 +145,7 @@ class PreviewContext {
           }
         }
       } else container.append(this.serializer.serializeNode(child, { document: this.document }));
-      for (const formula of formulas.filter((formula) => formula.to === start + child.nodeSize)) {
+      for (const formula of formulas.filter(formula => formula.to === start + child.nodeSize)) {
         while (active.length) container = active.pop()!.parent;
         const preview = mathPreview(formula.value, false, this.document);
         const at = this.view.domAtPos(formula.from, 1).node;
@@ -154,7 +153,7 @@ class PreviewContext {
         preview.classList.toggle('md-math-live-preview', !source.closest(`.${CONCEALED}`));
         target.append(preview);
       }
-      for (const info of images.filter((image) => image.to === start + child.nodeSize)) {
+      for (const info of images.filter(image => image.to === start + child.nodeSize)) {
         while (active.length) container = active.pop()!.parent;
         const widget = imageWidget(this.document, info);
         const source = imageNodes[images.indexOf(info)];
@@ -243,8 +242,10 @@ class PreviewContext {
         const rect = source.getBoundingClientRect();
         // A block drag represents the whole table, independently of its live scroll viewport.
         const sourcePort = this.win.getComputedStyle(source.parentElement!);
-        dom.style.width = `${rect.width / this.scale.x + parseFloat(sourcePort.marginLeft)
-          + parseFloat(sourcePort.marginRight)}px`;
+        dom.style.width = `${
+          rect.width / this.scale.x + parseFloat(sourcePort.marginLeft)
+          + parseFloat(sourcePort.marginRight)
+        }px`;
         dom.style.maxWidth = 'none';
         port.style.width = `${rect.width / this.scale.x}px`;
         port.style.maxWidth = 'none';
@@ -386,8 +387,7 @@ class PreviewContext {
         const table = source.querySelector('table')!;
         const port = source.querySelector('.tableWrapper')!;
         const style = this.win.getComputedStyle(port);
-        blockWidth =
-          table.getBoundingClientRect().width / this.scale.x +
+        blockWidth = table.getBoundingClientRect().width / this.scale.x +
           parseFloat(style.marginLeft) +
           parseFloat(style.marginRight);
       }

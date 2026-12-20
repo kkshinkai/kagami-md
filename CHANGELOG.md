@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.0-alpha.7
+
+- Improve the performance and reliability of link reference and footnote updates in large documents.
+
 ## 0.0.0-alpha.6
 
 - Redesign the public API of `KagamiMD`, `KagamiState`, and the widgets around direct constructors, `onDidChangeContent`, pure-JSON events and commands, `KagamiWidgets`, and `@llvkagami/lifecycle` and `@llvkagami/event` (`dispose()` / `isDisposed()`).

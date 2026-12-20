@@ -5,32 +5,26 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  InlineMathSyntax, type Bindings, type Parser,
-} from '../syntax/index.js';
-import {
-  DOMParser, Fragment, Slice, type Node, type ParseOptions, type ResolvedPos, type Schema, type TagParseRule,
-} from 'prosemirror-model';
-import { NodeSelection, Plugin, PluginKey, Selection, type EditorState, type Transaction } from 'prosemirror-state';
+import { DOMParser, Fragment, type Node, type ParseOptions, type ResolvedPos, type Schema, Slice, type TagParseRule } from 'prosemirror-model';
+import { type EditorState, NodeSelection, Plugin, PluginKey, Selection, type Transaction } from 'prosemirror-state';
 import { dropPoint } from 'prosemirror-transform';
 import type { EditorView } from 'prosemirror-view';
+import { deleteSelection } from '../command/commands.js';
 import { parseBlocks } from '../parse/parse.js';
+import { Source } from '../source/index.js';
 import { BindingState } from '../state/bindings.js';
-import { defaultParser, getParser } from '../state/parser.js';
 import { isolateHistory } from '../state/history.js';
+import { defaultParser, getParser } from '../state/parser.js';
 import { BlockSelection } from '../state/selection.js';
-import { replace, remove } from '../transform/transform.js';
+import { type Bindings, InlineMathSyntax, type Parser } from '../syntax/index.js';
+import { remove, replace } from '../transform/transform.js';
 import { annotatedBlockKinds, isInsideCarriedField, readAnnotation, readCarriedTree } from '../types/annotations.js';
 import { schema } from '../types/schema.js';
 import { HTMLSerializer } from '../unparse/html.js';
 import { inlineSource } from '../unparse/inline.js';
 import { tableText } from '../unparse/tabletext.js';
 import { unparseAlone, unparseSlice } from '../unparse/unparse.js';
-import {
-  adaptToYAMLTarget, classifyYAMLSlice, isYAMLCodeBlock, peelOpenWrapperSlice, yamlSliceToBody,
-} from '../unparse/yamltransfer.js';
-import { Source } from '../source/index.js';
-import { deleteSelection } from '../command/commands.js';
+import { adaptToYAMLTarget, classifyYAMLSlice, isYAMLCodeBlock, peelOpenWrapperSlice, yamlSliceToBody } from '../unparse/yamltransfer.js';
 import type { DOMNode } from './dom.js';
 import { closeSlice, paste, plainTextSlice } from './paste.js';
 
@@ -42,7 +36,7 @@ class ClipboardController {
   pending: EditorState | null = null;
 
   /** Attach `view` for serializer callbacks without closing over mutable module locals. */
-  attach(view: EditorView): { destroy(): void } {
+  attach(view: EditorView): { destroy(): void; } {
     this.attached = view;
     return {
       destroy: () => {
@@ -108,10 +102,14 @@ export function clipboard(options: clipboard.Options = {}): Plugin {
         return slice;
       },
       clipboardSerializer: new HTMLSerializer(
-        schema, () => controller.attached!.state.doc, () => getParser(controller.attached!.state),
+        schema,
+        () => controller.attached!.state.doc,
+        () => getParser(controller.attached!.state),
       ),
       clipboardParser: new ClipboardParser(
-        schema, () => getParser(controller.attached!.state), () => BindingState.get(controller.attached!.state),
+        schema,
+        () => getParser(controller.attached!.state),
+        () => BindingState.get(controller.attached!.state),
       ),
       transformPastedText: readClipboardText,
       clipboardTextParser: plainTextSlice,
@@ -195,7 +193,7 @@ export class ClipboardParser extends DOMParser {
     super(schema, DOMParser.fromSchema(schema).rules);
   }
 
-  override parseSlice(dom: DOMNode, options: ParseOptions & { context: ResolvedPos }): Slice {
+  override parseSlice(dom: DOMNode, options: ParseOptions & { context: ResolvedPos; }): Slice {
     const carried = readCarriedTree(dom, this.schema);
     let field: Node | null = null;
     if (carried && validCarriedFragment(carried.fragment)) {
@@ -209,10 +207,10 @@ export class ClipboardParser extends DOMParser {
     const annotations: TagParseRule[] = [];
     if (dom.nodeType === 1 || dom.nodeType === 11) {
       for (const element of (dom as Element | DocumentFragment).querySelectorAll<HTMLElement>(
-        '[data-markdown-source], [data-math-source]')) {
+        '[data-markdown-source], [data-math-source]',
+      )) {
         const rule = this.annotation(element);
-        if (rule) annotations.push({ ...rule, tag: '[data-markdown-source], [data-math-source]',
-          getAttrs: candidate => candidate === element ? rule.attrs ?? null : false });
+        if (rule) annotations.push({ ...rule, tag: '[data-markdown-source], [data-math-source]', getAttrs: candidate => candidate === element ? rule.attrs ?? null : false });
       }
     }
     const parser = annotations.length ? new DOMParser(this.schema, [...annotations, ...this.rules]) : this;
@@ -237,16 +235,15 @@ export class ClipboardParser extends DOMParser {
     }
     if (math === 'inline') {
       const reading = markdown.transduce(source, { phrasing: 'atxHeading' });
-      if (reading.kind !== 'inline' || reading.children.length !== 1 ||
-        !(reading.children[0] instanceof InlineMathSyntax)) return null;
-      return { mark: 'inlineMath', attrs: { math: reading.children[0].math },
-        getContent: () => Fragment.from(this.schema.text(source)) };
+      if (
+        reading.kind !== 'inline' || reading.children.length !== 1 ||
+        !(reading.children[0] instanceof InlineMathSyntax)
+      ) return null;
+      return { mark: 'inlineMath', attrs: { math: reading.children[0].math }, getContent: () => Fragment.from(this.schema.text(source)) };
     }
     const identifier = element.getAttribute('data-markdown-identifier') ?? undefined;
     if (!kind || !readAnnotation(source, kind, markdown, 'atxHeading', identifier)) return null;
-    return { mark: kind === 'footnoteLabel' ? 'footnoteReference' : kind,
-      attrs: kind === 'footnoteLabel' ? { identifier } : undefined,
-      getContent: () => Fragment.from(this.schema.text(source)) };
+    return { mark: kind === 'footnoteLabel' ? 'footnoteReference' : kind, attrs: kind === 'footnoteLabel' ? { identifier } : undefined, getContent: () => Fragment.from(this.schema.text(source)) };
   }
 }
 
@@ -356,8 +353,8 @@ function dropInsideYAML(
   const incoming = classified.kind === 'entries'
     ? classified.entries.content
     : classified.kind === 'document'
-      ? classified.content.content
-      : peeled.content.content;
+    ? classified.content.content
+    : peeled.content.content;
   const targetSlot = collection.type === schema.nodes.yamlSequence ? 'sequence' : 'mapping';
   const converted = adaptToYAMLTarget(incoming, targetSlot, view.state.schema, {
     parser,

@@ -5,12 +5,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { DOMNode } from './dom.js';
-import { schema } from '../types/schema.js';
 import { DOMSerializer, type Node } from 'prosemirror-model';
 import { Plugin } from 'prosemirror-state';
 import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view';
 import type { SelectableBlock } from '../state/selection.js';
+import { schema } from '../types/schema.js';
+import type { DOMNode } from './dom.js';
 
 /** The DOM roles owned by a native node view, read after its children are mounted. */
 export interface BlockView extends NodeView {
@@ -35,7 +35,9 @@ export interface ChildSequence {
   readonly trailing: HTMLElement;
 }
 
-interface ViewDOM extends HTMLElement { kagamiView?: BlockView; }
+interface ViewDOM extends HTMLElement {
+  kagamiView?: BlockView;
+}
 
 /** Read the native view that declared this DOM, including its child sequence. */
 export function nodeView(dom: DOMNode): BlockView | undefined {
@@ -104,8 +106,10 @@ export function blockView(documentSchema: typeof schema = schema): Plugin {
   const nodeViews: Record<string, NodeViewConstructor> = {};
   for (const type of Object.values(documentSchema.nodes)) {
     if (type.isInGroup('list')) continue;
-    if (type !== documentSchema.nodes.listItem && type !== documentSchema.nodes.rawFrontMatter &&
-        !type.isInGroup('block'))
+    if (
+      type !== documentSchema.nodes.listItem && type !== documentSchema.nodes.rawFrontMatter &&
+      !type.isInGroup('block')
+    )
       continue;
     nodeViews[type.name] = (node, view) => registerBlockView(node, simpleView(node, view.dom.ownerDocument));
   }

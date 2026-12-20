@@ -5,18 +5,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import * as pm from 'prosemirror-history';
-import {
-  EditorState, Selection, TextSelection, type Command, type Plugin, type Transaction,
-} from 'prosemirror-state';
-import type { KagamiMD } from '../editor/editor.js';
-import { executeDocumentCommand } from '../editor/commands.js';
-import type { CompiledPlugins } from '../editor/plugin.js';
-import { compilePlugins } from '../editor/plugins.js';
 import { Emitter, type Event } from '@llvkagami/event';
 import { AbstractDisposable } from '@llvkagami/lifecycle';
-import { Source, read, type EditorLoc, type SourceLoc } from '../source/index.js';
-import { Parser, tag, wikilink, type Extension } from '../syntax/index.js';
+import * as pm from 'prosemirror-history';
+import { type Command, EditorState, type Plugin, Selection, TextSelection, type Transaction } from 'prosemirror-state';
+import { executeDocumentCommand } from '../editor/commands.js';
+import type { KagamiMD } from '../editor/editor.js';
+import type { CompiledPlugins } from '../editor/plugin.js';
+import { compilePlugins } from '../editor/plugins.js';
+import { type EditorLoc, read, Source, type SourceLoc } from '../source/index.js';
+import { type Extension, Parser, tag, wikilink } from '../syntax/index.js';
 import { schema } from '../types/schema.js';
 import { defaultUnparseOptions, type unparse } from '../unparse/unparse.js';
 import { finishHistory, historyOrigin } from './history.js';

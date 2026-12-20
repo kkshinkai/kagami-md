@@ -9,10 +9,10 @@ import { Fragment, Slice } from 'prosemirror-model';
 import { TextSelection } from 'prosemirror-state';
 import { CellSelection, handlePaste, isInTable } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
+import { cellPasteContent, plainTextSlice } from '../editor/paste.js';
 import { isolateHistory } from '../state/history.js';
 import { replace } from '../transform/transform.js';
 import { yamlSliceToBody } from '../unparse/yamltransfer.js';
-import { cellPasteContent, plainTextSlice } from '../editor/paste.js';
 
 /** Paste a native rectangle, or read ordinary content as the receiving GFM cell's text. */
 export function tablePaste(view: EditorView, event: ClipboardEvent, slice: Slice): boolean {

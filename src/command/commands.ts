@@ -5,13 +5,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { NodeSelection, Selection, TextSelection, type Command as PMCommand } from 'prosemirror-state';
+import { type Command as PMCommand, NodeSelection, Selection, TextSelection } from 'prosemirror-state';
 import { CellSelection } from 'prosemirror-tables';
-import { BlockSelection } from '../state/selection.js';
-import { deleteSelectedFrontmatterBoolean } from '../schema/frontmatter.js';
 import { toggleMark } from '../schema/format.js';
-import { applyTransaction, cursorContext, liftOut, ownsTextblock, splitAt } from '../schema/textblockcontext.js';
+import { deleteSelectedFrontmatterBoolean } from '../schema/frontmatter.js';
 import { lineBreakText } from '../schema/linebreak.js';
+import { applyTransaction, cursorContext, liftOut, ownsTextblock, splitAt } from '../schema/textblockcontext.js';
+import { BlockSelection } from '../state/selection.js';
 import { guardCellBoundary } from '../table/table.js';
 import { insert, remove } from '../transform/transform.js';
 

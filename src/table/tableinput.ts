@@ -5,11 +5,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { DOMNode } from '../editor/dom.js';
 import type { ResolvedPos } from 'prosemirror-model';
 import { Plugin, type PluginView } from 'prosemirror-state';
-import { CellSelection, cellAround, inSameTable, tableEditing, tableEditingKey } from 'prosemirror-tables';
+import { cellAround, CellSelection, inSameTable, tableEditing, tableEditingKey } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
+import type { DOMNode } from '../editor/dom.js';
 import { compositionState } from '../state/input.js';
 
 function composing(view: EditorView, event: KeyboardEvent): boolean {

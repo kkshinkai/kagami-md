@@ -5,23 +5,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  ATXHeadingSyntax, BlockQuoteSyntax, BlockSyntax, BulletListSyntax, CalloutSyntax, CalloutTitleSyntax, ClauseSyntax,
-  CodeBlockSyntax, DocumentSyntax, FootnoteDefinitionSyntax, FootnoteLabelSyntax, FrontMatterSyntax, HeadingSyntax,
-  HTMLBlockSyntax, HTMLTagBlockSyntax, IndentedCodeBlockSyntax, InlineFieldClauseSyntax, LinkDestinationSyntax,
-  LinkLabelSyntax, LinkReferenceDefinitionSyntax, LinkTitleSyntax, ListItemSyntax, LiteralBlockSyntax, MathBlockSyntax,
-  OrderedListSyntax, ParagraphSyntax, RawFrontMatterSyntax, SetextHeadingSyntax, SoftLineBreakSyntax,
-  StringFieldClauseSyntax, TableCellSyntax, TableDelimiterRowSyntax, TableRowSyntax, TableSyntax, TextBlockSyntax,
-  ThematicBreakSyntax, YAMLFrontMatterSyntax, YAMLMappingSyntax, YAMLNodeSyntax, YAMLPairSyntax, YAMLScalarSyntax,
-  YAMLSequenceSyntax, YAMLSyntax, type Frontier, type SourceRange, type Syntax,
-} from '../syntax/index.js';
 import type { Node, NodeType, Schema } from 'prosemirror-model';
+import { ATXHeadingSyntax, BlockQuoteSyntax, BlockSyntax, BulletListSyntax, CalloutSyntax, CalloutTitleSyntax, ClauseSyntax, CodeBlockSyntax, DocumentSyntax, FootnoteDefinitionSyntax, FootnoteLabelSyntax, type Frontier, FrontMatterSyntax, HeadingSyntax, HTMLBlockSyntax, HTMLTagBlockSyntax, IndentedCodeBlockSyntax, InlineFieldClauseSyntax, LinkDestinationSyntax, LinkLabelSyntax, LinkReferenceDefinitionSyntax, LinkTitleSyntax, ListItemSyntax, LiteralBlockSyntax, MathBlockSyntax, OrderedListSyntax, ParagraphSyntax, RawFrontMatterSyntax, SetextHeadingSyntax, SoftLineBreakSyntax, type SourceRange, StringFieldClauseSyntax, type Syntax, TableCellSyntax, TableDelimiterRowSyntax, TableRowSyntax, TableSyntax, TextBlockSyntax, ThematicBreakSyntax, YAMLFrontMatterSyntax, YAMLMappingSyntax, YAMLNodeSyntax, YAMLPairSyntax, YAMLScalarSyntax, YAMLSequenceSyntax, YAMLSyntax } from '../syntax/index.js';
 import type { CodeSpelling, HeadingSpelling, NodeSpelling } from '../types/schema.js';
 import { yamlScalarPieces } from './scalar.js';
 
 /** The block and field nodes represented by editor nodes. */
-export type Relabeled = BlockSyntax | DocumentSyntax | FrontMatterSyntax |
-  ClauseSyntax | YAMLSyntax;
+export type Relabeled = BlockSyntax | DocumentSyntax | FrontMatterSyntax | ClauseSyntax | YAMLSyntax;
 
 /** The syntax children which become editor children, in their document order. */
 export function children(syntax: Relabeled): readonly Relabeled[] {
@@ -29,7 +19,7 @@ export function children(syntax: Relabeled): readonly Relabeled[] {
   return syntax.getChildren().filter((child): child is Relabeled =>
     child instanceof BlockSyntax || child instanceof FrontMatterSyntax ||
     child instanceof YAMLSyntax ||
-      child instanceof ClauseSyntax && !(child instanceof TableDelimiterRowSyntax)
+    child instanceof ClauseSyntax && !(child instanceof TableDelimiterRowSyntax)
   );
 }
 
@@ -76,19 +66,28 @@ export function editorType(syntax: Syntax, schema: Schema): NodeType {
 
 /** Adapt the CST's exact spelling variants to the editor's shared schema. */
 export function editorSpelling(syntax: Syntax): NodeSpelling | undefined {
-  if (syntax instanceof ATXHeadingSyntax) return {
-    ...syntax.spelling, underline: null,
-  } satisfies HeadingSpelling;
-  if (syntax instanceof SetextHeadingSyntax) return {
-    ...syntax.spelling, whitespaceAfterMarker: null, closingSequence: null,
-  } satisfies HeadingSpelling;
-  if (syntax instanceof IndentedCodeBlockSyntax) return {
-    ...syntax.spelling, fence: null,
-  } satisfies CodeSpelling;
-  if (syntax instanceof BlockSyntax || syntax instanceof FrontMatterSyntax ||
-      syntax instanceof YAMLNodeSyntax || syntax instanceof YAMLPairSyntax ||
-      syntax instanceof DocumentSyntax || syntax instanceof LinkDestinationSyntax ||
-      syntax instanceof LinkTitleSyntax) return syntax.spelling;
+  if (syntax instanceof ATXHeadingSyntax)
+    return {
+      ...syntax.spelling,
+      underline: null,
+    } satisfies HeadingSpelling;
+  if (syntax instanceof SetextHeadingSyntax)
+    return {
+      ...syntax.spelling,
+      whitespaceAfterMarker: null,
+      closingSequence: null,
+    } satisfies HeadingSpelling;
+  if (syntax instanceof IndentedCodeBlockSyntax)
+    return {
+      ...syntax.spelling,
+      fence: null,
+    } satisfies CodeSpelling;
+  if (
+    syntax instanceof BlockSyntax || syntax instanceof FrontMatterSyntax ||
+    syntax instanceof YAMLNodeSyntax || syntax instanceof YAMLPairSyntax ||
+    syntax instanceof DocumentSyntax || syntax instanceof LinkDestinationSyntax ||
+    syntax instanceof LinkTitleSyntax
+  ) return syntax.spelling;
   return undefined;
 }
 
@@ -136,9 +135,11 @@ export class Correspondence {
   /** The empty paragraph conversion supplies to a container whose syntax holds no block, or null. */
   suppliedBody(): Correspondence | null {
     const syntax = this.syntax;
-    if (this.emptyAt !== null || !(syntax instanceof DocumentSyntax || syntax instanceof BlockQuoteSyntax ||
+    if (
+      this.emptyAt !== null || !(syntax instanceof DocumentSyntax || syntax instanceof BlockQuoteSyntax ||
         syntax instanceof ListItemSyntax || syntax instanceof FootnoteDefinitionSyntax) ||
-        syntax.children.length) return null;
+      syntax.children.length
+    ) return null;
     let at = syntax.contentStart;
     if (syntax instanceof FootnoteDefinitionSyntax) at = syntax.label.end;
     if (syntax instanceof DocumentSyntax && syntax.frontMatter) at = syntax.frontMatter.end;
@@ -148,8 +149,10 @@ export class Correspondence {
 
 /** A field's source ranges; decoded YAML scalars need `text` unless plain without line folding. */
 export function sourcePieces(field: Syntax, text?: string): readonly SourcePiece[] | undefined {
-  if (field instanceof TextBlockSyntax || field instanceof InlineFieldClauseSyntax ||
-      field instanceof StringFieldClauseSyntax)
+  if (
+    field instanceof TextBlockSyntax || field instanceof InlineFieldClauseSyntax ||
+    field instanceof StringFieldClauseSyntax
+  )
     return frontierPieces(field.frontier, field.contentStart);
   if (field instanceof HTMLTagBlockSyntax) return frontierPieces(field.tag.frontier, field.tag.start);
   if (field instanceof LiteralBlockSyntax || field instanceof RawFrontMatterSyntax)

@@ -5,29 +5,23 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { type DOMOutputSpec, DOMSerializer, Fragment, type Mark, type Node, type ResolvedPos, type Schema, Slice } from 'prosemirror-model';
 import type { DOMNode } from '../editor/dom.js';
-import {
-  CharacterReferenceSyntax, InlineMathSyntax, Parser, emojiForShortcode, type Syntax,
-} from '../syntax/index.js';
-import {
-  DOMSerializer, Fragment, Slice, type DOMOutputSpec, type Mark, type Node,
-  type ResolvedPos, type Schema,
-} from 'prosemirror-model';
-import { schema } from '../types/schema.js';
+import { CharacterReferenceSyntax, emojiForShortcode, InlineMathSyntax, Parser, type Syntax } from '../syntax/index.js';
 import { annotatedBlockKinds, readFragmentAnnotations, treeAttribute } from '../types/annotations.js';
+import { schema } from '../types/schema.js';
 import { defaultUnparseOptions, unparseAlone, unparseSlice } from './unparse.js';
 import { hasYAMLNodes, renderYAMLFragmentForHTML } from './yamltransfer.js';
 
 const defaultParser = new Parser({ target: 'editor' });
 
 const annotatedBlocks = new Set([...annotatedBlockKinds].map(name => schema.nodes[name]));
-const images = new Set([schema.marks.inlineImage, schema.marks.fullReferenceImage,
-  schema.marks.collapsedReferenceImage, schema.marks.shortcutReferenceImage, schema.marks.htmlImage,
-  schema.marks.wikiEmbed]);
-const visibleMeta = new Set([schema.marks.rawHTML, schema.marks.htmlComment, schema.marks.htmlLineBreak,
-  schema.marks.characterReference, schema.marks.emojiShortcode]);
+const images = new Set([schema.marks.inlineImage, schema.marks.fullReferenceImage, schema.marks.collapsedReferenceImage, schema.marks.shortcutReferenceImage, schema.marks.htmlImage, schema.marks.wikiEmbed]);
+const visibleMeta = new Set([schema.marks.rawHTML, schema.marks.htmlComment, schema.marks.htmlLineBreak, schema.marks.characterReference, schema.marks.emojiShortcode]);
 const annotatedMarks = new Map([
-  [schema.marks.wikilink, 'wikilink'], [schema.marks.tag, 'tag'], [schema.marks.footnoteReference, 'footnoteLabel'],
+  [schema.marks.wikilink, 'wikilink'],
+  [schema.marks.tag, 'tag'],
+  [schema.marks.footnoteReference, 'footnoteLabel'],
 ]);
 
 /** Portable slice HTML with source annotations for Kagami constructs. */
@@ -41,8 +35,7 @@ export class HTMLSerializer extends DOMSerializer {
       ...DOMSerializer.nodesFromSchema(schema),
       lineEnding: () => ['br'],
       codeBlock: node => ['pre', ['code', node.attrs.language ? { class: `language-${node.attrs.language}` } : {}, 0]],
-      listItem: node => node.attrs.checked === null ? ['li', 0] : ['li', { class: 'task-list-item' },
-        ['input', { type: 'checkbox', disabled: '', ...(node.attrs.checked ? { checked: '' } : {}) }], ['div', 0]],
+      listItem: node => node.attrs.checked === null ? ['li', 0] : ['li', { class: 'task-list-item' }, ['input', { type: 'checkbox', disabled: '', ...(node.attrs.checked ? { checked: '' } : {}) }], ['div', 0]],
     }, {
       strongEmphasis: () => ['strong', 0],
       emphasis: () => ['em', 0],
@@ -59,18 +52,20 @@ export class HTMLSerializer extends DOMSerializer {
     });
   }
 
-  override serializeFragment(fragment: Fragment, options: { document?: Document } = {},
-    target?: HTMLElement | DocumentFragment): HTMLElement | DocumentFragment {
+  override serializeFragment(fragment: Fragment, options: { document?: Document; } = {}, target?: HTMLElement | DocumentFragment): HTMLElement | DocumentFragment {
     const document = options.document ?? globalThis.document;
     const output = target ?? document.createDocumentFragment();
     const parser = this.parser();
     const context = new SerializeContext(this, document, parser, this.document?.());
     const rendered = renderYAMLFragmentForHTML(fragment);
     context.fragment(rendered, output);
-    if (fragment.childCount > 0 && output.firstChild?.nodeType === 1 &&
-        (fragment.firstChild!.isBlock || hasYAMLNodes(fragment)) && validFragmentTree(fragment)) {
+    if (
+      fragment.childCount > 0 && output.firstChild?.nodeType === 1 &&
+      (fragment.firstChild!.isBlock || hasYAMLNodes(fragment)) && validFragmentTree(fragment)
+    ) {
       (output.firstChild as HTMLElement).setAttribute(
-        treeAttribute, JSON.stringify(selectedTree(fragment, parser).toJSON()),
+        treeAttribute,
+        JSON.stringify(selectedTree(fragment, parser).toJSON()),
       );
     }
     context.tableAlignment(fragment, output);
@@ -87,8 +82,7 @@ interface OpenMark {
 class SerializeContext {
   readonly math = new Map<Node, ResolvedPos>();
 
-  constructor(readonly serializer: DOMSerializer, readonly dom: Document, readonly parser: Parser,
-    readonly document?: Node) {
+  constructor(readonly serializer: DOMSerializer, readonly dom: Document, readonly parser: Parser, readonly document?: Node) {
     document?.descendants((node, position) => {
       if (node.type === schema.nodes.mathBlock) this.math.set(node, document.resolve(position));
     });
@@ -96,8 +90,7 @@ class SerializeContext {
 
   fragment(fragment: Fragment, output: HTMLElement | DocumentFragment, owner?: Node, tight?: boolean): void {
     const active: OpenMark[] = [];
-    const annotations = readFragmentAnnotations(fragment, this.parser,
-      owner?.type === schema.nodes.tableParagraph ? 'tableCell' : 'atxHeading');
+    const annotations = readFragmentAnnotations(fragment, this.parser, owner?.type === schema.nodes.tableParagraph ? 'tableCell' : 'atxHeading');
     let previousImage: Mark | undefined;
     let consumed = 0;
     fragment.forEach((node, offset, index) => {
@@ -148,8 +141,10 @@ class SerializeContext {
             ? this.formula('inline', source, syntax.math) : this.dom.createTextNode(source);
           this.inline(output, active, node.marks, element);
           consumed = offset + size;
-        } else if (!node.marks.some(mark => mark.type === schema.marks.meta) ||
-            node.marks.some(mark => visibleMeta.has(mark.type))) {
+        } else if (
+          !node.marks.some(mark => mark.type === schema.marks.meta) ||
+          node.marks.some(mark => visibleMeta.has(mark.type))
+        ) {
           this.inline(output, active, node.marks, this.text(node));
         }
       }
@@ -180,8 +175,7 @@ class SerializeContext {
       const origin = this.math.get(node);
       if (origin)
         // A math block has no edge mark, so the options do not reach it.
-        output.appendChild(this.formula('block', unparseSlice(new Slice(Fragment.from(node), 0, 0), origin, defaultUnparseOptions),
-          node.textContent));
+        output.appendChild(this.formula('block', unparseSlice(new Slice(Fragment.from(node), 0, 0), origin, defaultUnparseOptions), node.textContent));
       else {
         const paragraph = this.dom.createElement('p');
         paragraph.textContent = node.textContent;
@@ -196,7 +190,9 @@ class SerializeContext {
     if (node.type === schema.nodes.linkReferenceDefinition && !node.type.validContent(node.content)) {
       const paragraph = this.dom.createElement('p');
       paragraph.textContent = unparseSlice(
-        new Slice(Fragment.from(node), 2, 2), schema.nodes.document.createAndFill()!.resolve(0), defaultUnparseOptions,
+        new Slice(Fragment.from(node), 2, 2),
+        schema.nodes.document.createAndFill()!.resolve(0),
+        defaultUnparseOptions,
       );
       output.appendChild(paragraph);
       return;
@@ -222,8 +218,12 @@ class SerializeContext {
       return rendered.dom;
     }
     let value = node.text!;
-    if (node.marks.some(mark => mark.type === schema.marks.characterReference ||
-        mark.type === schema.marks.emojiShortcode)) {
+    if (
+      node.marks.some(mark =>
+        mark.type === schema.marks.characterReference ||
+        mark.type === schema.marks.emojiShortcode
+      )
+    ) {
       const syntax = singleSyntax(value, this.parser);
       if (syntax?.type === 'emojiShortcode') value = emojiForShortcode(value) ?? value;
       else if (syntax instanceof CharacterReferenceSyntax) value = syntax.character;
@@ -231,8 +231,7 @@ class SerializeContext {
     return this.dom.createTextNode(value);
   }
 
-  inline(output: HTMLElement | DocumentFragment, active: OpenMark[], marks: readonly Mark[],
-    node: DOMNode): void {
+  inline(output: HTMLElement | DocumentFragment, active: OpenMark[], marks: readonly Mark[], node: DOMNode): void {
     const semantic = marks.filter(mark => this.serializer.marks[mark.type.name]);
     // PM schema order is not HTML nesting intent. Preserve already-open compatible styles
     // before adding new inner styles, so a highlight remains one span across nested bold text.
@@ -304,23 +303,26 @@ function validFragmentTree(fragment: Fragment): boolean {
 
 /** Native slicing keeps marks for partly selected occurrences; carry only complete annotations. */
 function selectedTree(fragment: Fragment, parser: Parser, owner?: Node): Fragment {
-  const annotations = [...readFragmentAnnotations(fragment, parser,
-    owner?.type === schema.nodes.tableParagraph ? 'tableCell' : 'atxHeading').values()];
+  const annotations = [...readFragmentAnnotations(fragment, parser, owner?.type === schema.nodes.tableParagraph ? 'tableCell' : 'atxHeading').values()];
   const children: Node[] = [];
   fragment.forEach((node, offset) => {
     if (!node.isInline) children.push(node.copy(selectedTree(node.content, parser, node)));
     else children.push(node.mark(node.marks.filter(mark => {
-      const kind = annotatedMarks.get(mark.type);
-      return !kind || annotations.some(annotation => annotation.kind === kind &&
-        annotation.from <= offset && annotation.to >= offset + node.nodeSize);
-    })));
+        const kind = annotatedMarks.get(mark.type);
+        return !kind || annotations.some(annotation =>
+          annotation.kind === kind &&
+          annotation.from <= offset && annotation.to >= offset + node.nodeSize
+        );
+      })));
   });
   return Fragment.fromArray(children);
 }
 
 function singleSyntax(source: string, parser: Parser): Syntax | undefined {
   const reading = parser.transduce(source, {
-    phrasing: 'atxHeading', firstInListItem: false, firstInBlockQuote: false,
+    phrasing: 'atxHeading',
+    firstInListItem: false,
+    firstInBlockQuote: false,
   });
   return reading.kind === 'inline' && reading.children.length === 1 ? reading.children[0] : undefined;
 }

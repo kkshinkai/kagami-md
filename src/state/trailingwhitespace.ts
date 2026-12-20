@@ -6,7 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node, ResolvedPos } from 'prosemirror-model';
-import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
+import { type EditorState, Plugin, PluginKey, TextSelection, type Transaction } from 'prosemirror-state';
 import { fieldSource } from '../parse/field.js';
 import { type CorrectionFields } from './correction.js';
 import { restoringHistory } from './history.js';
@@ -23,7 +23,7 @@ const key = new PluginKey<PendingWhitespace>('trailing-whitespace');
 
 /**
  * Settle a text's terminal whitespace after the text loses the caret or the editor loses focus
- * (private-docs/rules/no-junk.md, "Trailing whitespace settles").
+ * (private-docs/rules/no-junk.md#trailing-whitespace-settles).
  */
 export function trailingWhitespace(): Plugin<PendingWhitespace> {
   return new Plugin({
@@ -61,8 +61,7 @@ export function pendingTrailingWhitespace(position: ResolvedPos): boolean {
 }
 
 /** Keep only edited or departed texts; untouched file units are never scanned. */
-function track(tr: Transaction, pending: PendingWhitespace, before: EditorState,
-  state: EditorState): PendingWhitespace {
+function track(tr: Transaction, pending: PendingWhitespace, before: EditorState, state: EditorState): PendingWhitespace {
   if (restoringHistory([tr])) return { positions: [], blurred: false };
   const focus = tr.getMeta(focusKey) as Partial<FocusState> | undefined;
   const previous = new Set(pending.positions);
@@ -88,8 +87,10 @@ function track(tr: Transaction, pending: PendingWhitespace, before: EditorState,
  */
 function terminalWhitespace(node: Node): number {
   const types = node.type.schema.nodes;
-  if (node.type !== types.paragraph && node.type !== types.heading &&
-      node.type !== types.tableParagraph && node.type !== types.calloutTitle) return 0;
+  if (
+    node.type !== types.paragraph && node.type !== types.heading &&
+    node.type !== types.tableParagraph && node.type !== types.calloutTitle
+  ) return 0;
   const lineEndings = node.type === types.paragraph;
   const settles = (code: number) => code === 32 || code === 9 || lineEndings && code === 10;
   const text = fieldSource(node);

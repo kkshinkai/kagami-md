@@ -5,19 +5,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { ATXHeadingSyntax } from '../syntax/index.js';
-import { TextSelection, type Command } from 'prosemirror-state';
+import { type Command, TextSelection } from 'prosemirror-state';
+import { fieldSource, hasPending, readField } from '../parse/field.js';
 import { BindingState } from '../state/bindings.js';
-import { getParser } from '../state/parser.js';
-import { readField, fieldSource, hasPending } from '../parse/field.js';
 import { completedPhrasing, phrasingKey, type PhrasingUpdate } from '../state/correction.js';
 import { compositionState } from '../state/input.js';
+import { getParser } from '../state/parser.js';
 import { replaceParagraph } from '../state/settlement.js';
+import { ATXHeadingSyntax } from '../syntax/index.js';
 import { insert } from '../transform/transform.js';
 
 /** Text that the reader already reads as a block, kept as text until the user has typed enough to mean it.
  * Enter ends the wait. With the caret in a paragraph whose text the parser reads as blocks, the paragraph becomes the blocks its text reads as with nothing
- * left to wait for ([Pending](../../private-docs/rules/pending.md), "Becomes"), and the
+ * left to wait for (private-docs/rules/pending.md#what-a-row-of-the-table-says), and the
  * caret stays on the text the user typed, now inside the block: in an empty list item, quote or
  * code block, after a heading's text. A heading made from `#` alone has no text yet, so the
  * caret goes to a new paragraph after it. While a composition is open, or when the text reads as
@@ -39,8 +39,7 @@ export const enterPending: Command = (state, dispatch, view) => {
   replaceParagraph(tr, position, node, text, reading.blocks);
   const first = reading.blocks[0];
   const emptyHeading = reading.blocks.length === 1 && first instanceof ATXHeadingSyntax && !first.children.length;
-  const pendingHeading = node.content.content.some(piece =>
-    piece.marks.some(mark => mark.type === state.schema.marks.pendingATXHeadingMarker));
+  const pendingHeading = node.content.content.some(piece => piece.marks.some(mark => mark.type === state.schema.marks.pendingATXHeadingMarker));
   if (pendingHeading || emptyHeading) {
     const heading = tr.doc.nodeAt(position);
     if (heading?.type === state.schema.nodes.heading) {

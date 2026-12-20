@@ -5,11 +5,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { pendingMarks } from '../types/schema.js';
-import { repairPhrasing, type TextRepair } from '../syntax/index.js';
 import type { Node } from 'prosemirror-model';
 import type { Transaction } from 'prosemirror-state';
 import { fieldSource } from '../parse/field.js';
+import { repairPhrasing, type TextRepair } from '../syntax/index.js';
+import { pendingMarks } from '../types/schema.js';
 import { type CorrectionFields, type PhrasingUpdate } from './correction.js';
 
 /** Put pretense repairs into the text when an edited writing unit exposes imported lazy lines. */

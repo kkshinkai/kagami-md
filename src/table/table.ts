@@ -5,25 +5,25 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { TableSyntax } from '../syntax/index.js';
-import { Fragment, Slice, type Node } from 'prosemirror-model';
-import { EditorState, Plugin, TextSelection, type Command as PMCommand, type Transaction } from 'prosemirror-state';
+import { Fragment, type Node, Slice } from 'prosemirror-model';
+import { type Command as PMCommand, EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state';
 import * as pm from 'prosemirror-tables';
 import type { KagamiMD } from '../editor/editor.js';
-import { readingShapes } from '../transform/reading.js';
-import { reshapeBlocks } from '../transform/reshape.js';
-import { insert, remove, replace, update, type Shape } from '../transform/transform.js';
+import { PluginDesc } from '../editor/plugin.js';
+import { fieldSource } from '../parse/field.js';
 import { lineBreakTag } from '../schema/linebreak.js';
 import { BindingState } from '../state/bindings.js';
-import { getParser } from '../state/parser.js';
-import { fieldSource } from '../parse/field.js';
-import { mapTextSelection } from '../state/selection.js';
 import { phrasingKey, type PhrasingUpdate } from '../state/correction.js';
-import { tableHistory } from './history.js';
+import { getParser } from '../state/parser.js';
+import { mapTextSelection } from '../state/selection.js';
+import { TableSyntax } from '../syntax/index.js';
+import { readingShapes } from '../transform/reading.js';
+import { reshapeBlocks } from '../transform/reshape.js';
+import { insert, remove, replace, type Shape, update } from '../transform/transform.js';
 import { tableCorrection } from './correct.js';
-import { tableAlignment, tableNodeViews, tableView } from './tableview.js';
+import { tableHistory } from './history.js';
 import { tableInput } from './tableinput.js';
-import { PluginDesc } from '../editor/plugin.js';
+import { tableAlignment, tableNodeViews, tableView } from './tableview.js';
 
 /** Install table corrections, selection and edge interaction. */
 export function tables(): PluginDesc[] {
@@ -58,12 +58,11 @@ export function insertTable({ rows = 3, columns = 3 }: insertTable.Options = {})
     replace(tr, from, state.selection.to, new Slice(Fragment.from(table), 0, 0));
     const start = tr.mapping.map(from, -1);
     let position: number | undefined;
-    tr.doc.nodesBetween(Math.max(0, from - 1), Math.min(tr.doc.content.size, from + table.nodeSize + 2),
-      (node, pos) => {
-        if (node.type !== nodes.table || pos < start) return;
-        if (position === undefined) position = pos;
-        return false;
-      });
+    tr.doc.nodesBetween(Math.max(0, from - 1), Math.min(tr.doc.content.size, from + table.nodeSize + 2), (node, pos) => {
+      if (node.type !== nodes.table || pos < start) return;
+      if (position === undefined) position = pos;
+      return false;
+    });
     if (position !== undefined) tr.setSelection(TextSelection.create(tr.doc, position + 4));
     dispatch(tr.scrollIntoView());
     return true;
@@ -210,13 +209,16 @@ export function moveTableRow(from: number, to: number): PMCommand {
 export function moveTableColumn(from: number, to: number): PMCommand {
   return tableHistory((state, dispatch) => {
     if (!canMove(state, 'column', from, to)) return false;
-    return pm.moveTableColumn({ from, to })(state, dispatch && (tr => {
-      const rect = pm.selectedRect(state);
-      const alignments = [...rect.table.attrs.alignments];
-      alignments.splice(to, 0, ...alignments.splice(from, 1));
-      update(tr, rect.tableStart - 1, { alignments });
-      dispatch(selectMovedAxis(tr));
-    }));
+    return pm.moveTableColumn({ from, to })(
+      state,
+      dispatch && (tr => {
+        const rect = pm.selectedRect(state);
+        const alignments = [...rect.table.attrs.alignments];
+        alignments.splice(to, 0, ...alignments.splice(from, 1));
+        update(tr, rect.tableStart - 1, { alignments });
+        dispatch(selectMovedAxis(tr));
+      }),
+    );
   });
 }
 
@@ -337,14 +339,17 @@ export function typedTable(state: EditorState): Transaction | null {
   const cells: Shape[] = [];
   for (const _cell of table.headerRow.children) {
     cells.push({
-      kind: 'children', type: state.schema.nodes.tableCell, meaning: {},
+      kind: 'children',
+      type: state.schema.nodes.tableCell,
+      meaning: {},
       children: [{ kind: 'text', type: state.schema.nodes.tableParagraph, meaning: {}, text: [] }],
     });
   }
   const shape: Shape = {
-    kind: 'children', type: state.schema.nodes.table, meaning: { alignments: table.alignments },
-    children: [parsed.children[0]!,
-      { kind: 'children', type: state.schema.nodes.tableRow, meaning: {}, children: cells }],
+    kind: 'children',
+    type: state.schema.nodes.table,
+    meaning: { alignments: table.alignments },
+    children: [parsed.children[0]!, { kind: 'children', type: state.schema.nodes.tableRow, meaning: {}, children: cells }],
   };
   // The header keeps its authored reading; the command supplies the table's frame.
   authored.delete(parsed);
@@ -376,15 +381,20 @@ function deleteDimension(axis: 'row' | 'column'): PMCommand {
 
 /** Column topology belongs to the native command; its alignment vector belongs to GFM. */
 function changeColumns(command: PMCommand, operation: 'before' | 'after' | 'delete'): PMCommand {
-  return (state, dispatch, view) => command(state, dispatch && (tr => {
-    const rect = pm.selectedRect(state);
-    const alignments = [...rect.table.attrs.alignments];
-    const index = operation === 'after' ? rect.right : rect.left;
-    if (operation === 'delete') alignments.splice(index, rect.right - rect.left);
-    else alignments.splice(index, 0, null);
-    update(tr, tr.mapping.map(rect.tableStart - 1), { alignments });
-    dispatch(tr);
-  }), view);
+  return (state, dispatch, view) =>
+    command(
+      state,
+      dispatch && (tr => {
+        const rect = pm.selectedRect(state);
+        const alignments = [...rect.table.attrs.alignments];
+        const index = operation === 'after' ? rect.right : rect.left;
+        if (operation === 'delete') alignments.splice(index, rect.right - rect.left);
+        else alignments.splice(index, 0, null);
+        update(tr, tr.mapping.map(rect.tableStart - 1), { alignments });
+        dispatch(tr);
+      }),
+      view,
+    );
 }
 
 /** Only distinct, existing integer slots in the selected table can exchange axis order. */
@@ -398,8 +408,10 @@ function canMove(state: EditorState, axis: 'row' | 'column', from: number, to: n
 
 function selectMovedAxis(tr: Transaction): Transaction {
   const selection = tr.selection as pm.CellSelection;
-  return tr.setSelection(selection.isRowSelection()
-    ? pm.CellSelection.rowSelection(selection.$anchorCell) : pm.CellSelection.colSelection(selection.$anchorCell));
+  return tr.setSelection(
+    selection.isRowSelection()
+      ? pm.CellSelection.rowSelection(selection.$anchorCell) : pm.CellSelection.colSelection(selection.$anchorCell),
+  );
 }
 
 function leaveTable(tr: Transaction, pos: number, direction: -1 | 1): void {

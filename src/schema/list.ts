@@ -5,22 +5,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { CorrectionFields } from '../state/correction.js';
+import { DOMSerializer, type Node, NodeRange } from 'prosemirror-model';
+import { type Command, type EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state';
+import type { EditorView, ViewMutationRecord } from 'prosemirror-view';
+import { type BlockView, type HandleTarget, registerBlockView } from '../editor/blockview.js';
 import type { DOMNode } from '../editor/dom.js';
 import { routeHistoryKey } from '../editor/input.js';
-import { canRunCommand } from '../state/input.js';
-import { DOMSerializer, NodeRange, type Node } from 'prosemirror-model';
-import { Plugin, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state';
-import type { EditorView, ViewMutationRecord } from 'prosemirror-view';
-import { registerBlockView, type BlockView, type HandleTarget } from '../editor/blockview.js';
 import { PluginDesc } from '../editor/plugin.js';
-import {
-  applyTransaction, canJoinTextblocks, isList, ownsTextblock, cursorContext, splitAt,
-  type TextblockContext
-} from './textblockcontext.js';
-import { indentLines } from './indentation.js';
-import { schema } from '../types/schema.js';
+import type { CorrectionFields } from '../state/correction.js';
+import { canRunCommand } from '../state/input.js';
 import { join, lift, normalize, split, update, wrap } from '../transform/transform.js';
+import { schema } from '../types/schema.js';
+import { indentLines } from './indentation.js';
+import { applyTransaction, canJoinTextblocks, cursorContext, isList, ownsTextblock, splitAt, type TextblockContext } from './textblockcontext.js';
 
 /** List ownership, guardianship, and task-checkbox interaction. */
 export function list(): PluginDesc[] {
@@ -51,8 +48,7 @@ interface ListEntry {
  * Each child of a node, whose content starts at `start`, from the child before the one holding
  * `from` through the first child that starts after `to`.
  */
-function around(node: Node, start: number, from: number, to: number,
-  f: (child: Node, pos: number, index: number) => void): void {
+function around(node: Node, start: number, from: number, to: number, f: (child: Node, pos: number, index: number) => void): void {
   let { index, offset } = node.childAfter(Math.min(Math.max(0, from - start), node.content.size));
   if (index > 0) offset -= node.child(--index).nodeSize;
   for (; index < node.childCount; index++) {
@@ -80,8 +76,7 @@ export function unwrapListItem(state: EditorState, context: TextblockContext): T
   if (!ownsTextblock(context, depth)) return null;
   const from = context.$from.before(depth) + 1;
   const tr = state.tr;
-  lift(tr, new NodeRange(tr.doc.resolve(from),
-    tr.doc.resolve(from + context.$from.node(depth).content.size), depth));
+  lift(tr, new NodeRange(tr.doc.resolve(from), tr.doc.resolve(from + context.$from.node(depth).content.size), depth));
   return tr;
 }
 
@@ -97,8 +92,7 @@ export function joinListForward(state: EditorState, textblock: TextblockContext)
   let nextPos: number;
   if (nested) nextPos = $from.after() + 1;
   else {
-    const records = context.sequence(parentPosition(doc, $from.before(depth - 1)), $from.before(depth),
-      $from.after(depth));
+    const records = context.sequence(parentPosition(doc, $from.before(depth - 1)), $from.before(depth), $from.after(depth));
     const next = records[records.findIndex(record => record.pos === $from.before(depth)) + 1];
     if (!next?.item) return null;
     nextPos = next.pos;
@@ -140,9 +134,10 @@ class JoinContext {
     if (!owner) return [];
     const records: ListEntry[] = [];
     around(owner, parent + 1, from, to, (node, pos, index) => {
-      if (isList(node)) around(node, pos + 1, from, to, (item, itemPos) => {
-        records.push({ node: item, pos: itemPos, item: true, index });
-      });
+      if (isList(node))
+        around(node, pos + 1, from, to, (item, itemPos) => {
+          records.push({ node: item, pos: itemPos, item: true, index });
+        });
       else records.push({ node, pos, item: false, index });
     });
     return records;
@@ -211,8 +206,10 @@ export const splitListItem: Command = (state, dispatch) => {
     return applyTransaction(state, dispatch, tr);
   }
   const ownerList = $from.node(item - 1);
-  if ($from.node(item).childCount === 1 && $from.node(item - 2).type === state.schema.nodes.listItem &&
-      $from.index(item - 1) > 0 && $from.index(item - 1) === ownerList.childCount - 1) {
+  if (
+    $from.node(item).childCount === 1 && $from.node(item - 2).type === state.schema.nodes.listItem &&
+    $from.index(item - 1) > 0 && $from.index(item - 1) === ownerList.childCount - 1
+  ) {
     return applyTransaction(state, dispatch, moveListItems(state, 'dedent'));
   }
   return applyTransaction(state, dispatch, unwrapListItem(state, context));
@@ -227,23 +224,27 @@ export const dedentList: Command = indentation('dedent');
 function taskCheckboxes(): Plugin {
   const tasks = new Set<TaskView>();
   return new Plugin({
-    props: { nodeViews: { listItem(node, view, getPos) {
-      if (node.attrs.checked !== null) {
-        const task = new TaskView(node, view, getPos, () => tasks.delete(task));
-        tasks.add(task);
-        return registerBlockView(node, task);
-      }
-      const { dom, contentDOM } = DOMSerializer.renderSpec(view.dom.ownerDocument, node.type.spec.toDOM!(node));
-      const content = contentDOM as HTMLElement;
-      return registerBlockView(node, { dom: dom as HTMLElement, contentDOM: content, box: dom as HTMLElement,
-        content, markerLane: content, brush: true, handle: { kind: 'child', target: content } });
-    } } },
-    view: view => ({ update() {
-      for (const task of tasks) if (task.view === view) task.sync();
-    } }),
+    props: {
+      nodeViews: {
+        listItem(node, view, getPos) {
+          if (node.attrs.checked !== null) {
+            const task = new TaskView(node, view, getPos, () => tasks.delete(task));
+            tasks.add(task);
+            return registerBlockView(node, task);
+          }
+          const { dom, contentDOM } = DOMSerializer.renderSpec(view.dom.ownerDocument, node.type.spec.toDOM!(node));
+          const content = contentDOM as HTMLElement;
+          return registerBlockView(node, { dom: dom as HTMLElement, contentDOM: content, box: dom as HTMLElement, content, markerLane: content, brush: true, handle: { kind: 'child', target: content } });
+        },
+      },
+    },
+    view: view => ({
+      update() {
+        for (const task of tasks) if (task.view === view) task.sync();
+      },
+    }),
   });
 }
-
 
 /** GFM can express a task marker only before an item's first paragraph. */
 function clearInvalidTasks(tr: Transaction, from: number, to: number): void {
@@ -274,8 +275,7 @@ class TaskView implements BlockView {
   private readonly marker: HTMLSpanElement;
   private readonly checkbox: HTMLInputElement;
 
-  constructor(private node: Node, readonly view: EditorView,
-    getPos: () => number | undefined, private readonly remove: () => void) {
+  constructor(private node: Node, readonly view: EditorView, getPos: () => number | undefined, private readonly remove: () => void) {
     const document = view.dom.ownerDocument;
     this.dom = document.createElement('li');
     this.dom.className = 'task-list-item';
@@ -332,6 +332,10 @@ class TaskView implements BlockView {
   }
   destroy(): void {
     this.remove();
-    this.checkbox.onchange = this.checkbox.onpointerdown = this.checkbox.onmousedown = this.checkbox.onkeydown = null;
+    this.checkbox.onchange =
+      this.checkbox.onpointerdown =
+      this.checkbox.onmousedown =
+      this.checkbox.onkeydown =
+        null;
   }
 }

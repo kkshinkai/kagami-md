@@ -5,8 +5,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { NodeRange, type Node, type NodeType, type ResolvedPos } from 'prosemirror-model';
-import { TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
+import { type Node, NodeRange, type NodeType, type ResolvedPos } from 'prosemirror-model';
+import { type EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import { canSplit } from 'prosemirror-transform';
 
 import { fieldSource } from '../parse/field.js';
@@ -72,7 +72,7 @@ export function ownsTextblock(context: TextblockContext, depth: number | undefin
 export function applyTransaction(
   state: EditorState,
   dispatch: ((tr: Transaction) => void) | undefined,
-  tr: Transaction | null
+  tr: Transaction | null,
 ): boolean {
   if (!tr) return false;
   if (dispatch && (tr.docChanged || !tr.selection.eq(state.selection))) dispatch(tr.scrollIntoView());

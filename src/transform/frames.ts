@@ -5,7 +5,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Fragment, type Attrs, type Node, type NodeType, type ResolvedPos } from 'prosemirror-model';
+import { type Attrs, Fragment, type Node, type NodeType, type ResolvedPos } from 'prosemirror-model';
 import { canJoin, type Transform } from 'prosemirror-transform';
 import { inferYAMLScalar } from '../parse/scalar.js';
 import { neighborBlankLines } from './boundaries.js';
@@ -46,10 +46,11 @@ export function joinAt(tr: Transform, pos: number): void {
     tr.join(pos);
   }
   let spelling = joined(before.type, before.attrs.spelling, after.attrs.spelling, after.type);
-  if (before.type.isInGroup('list')) spelling = {
-    ...(spelling as object | null),
-    tight: before.attrs.spelling?.tight !== false && after.attrs.spelling?.tight !== false,
-  };
+  if (before.type.isInGroup('list'))
+    spelling = {
+      ...(spelling as object | null),
+      tight: before.attrs.spelling?.tight !== false && after.attrs.spelling?.tight !== false,
+    };
   setAttributes(tr, start, { ...before.attrs, spelling });
   keepListNumbers(tr, start);
 }
@@ -100,19 +101,25 @@ export function setAttributes(tr: Transform, position: number, attrs: Attrs): vo
 /** Adjust recorded spelling only where a change of meaning requires it. */
 export function changedSpelling(type: NodeType, meaning: Attrs, value: unknown, content?: Fragment): unknown {
   const types = type.schema.nodes;
-  if (type === types.yamlScalar && meaning.tag === 'string' && content && content.size > 0 &&
-      inferYAMLScalar(content.textBetween(0, content.size)) !== 'string') {
+  if (
+    type === types.yamlScalar && meaning.tag === 'string' && content && content.size > 0 &&
+    inferYAMLScalar(content.textBetween(0, content.size)) !== 'string'
+  ) {
     return { ...(value as object | null), style: 'doubleQuoted' };
   }
   if (!value || typeof value !== 'object') return null;
   const spelling = value as Record<string, unknown>;
-  if ((type === types.yamlMapping || type === types.yamlSequence) && typeof meaning.flow === 'boolean' &&
-      spelling.flow !== meaning.flow) {
+  if (
+    (type === types.yamlMapping || type === types.yamlSequence) && typeof meaning.flow === 'boolean' &&
+    spelling.flow !== meaning.flow
+  ) {
     return { ...spelling, flow: meaning.flow };
   }
-  if (type === types.callout && typeof meaning.calloutType === 'string' &&
-      (typeof spelling.declaration !== 'string' ||
-      spelling.declaration.toLowerCase() !== `[!${meaning.calloutType}]`)) {
+  if (
+    type === types.callout && typeof meaning.calloutType === 'string' &&
+    (typeof spelling.declaration !== 'string' ||
+      spelling.declaration.toLowerCase() !== `[!${meaning.calloutType}]`)
+  ) {
     return { ...spelling, declaration: `[!${meaning.calloutType.toUpperCase()}]` };
   }
   if (type === types.linkReferenceDefinition && meaning.title != null && spelling.whitespaceBeforeTitle === '') {
@@ -121,7 +128,7 @@ export function changedSpelling(type: NodeType, meaning: Attrs, value: unknown, 
   if (type === types.codeBlock && spelling.fence === null && (meaning.language || meaning.meta)) {
     return {
       ...spelling,
-      fence: { fence: '```', whitespaceAfterFence: '', closingFence: '```', spacesBeforeClosingFence: 0 }
+      fence: { fence: '```', whitespaceAfterFence: '', closingFence: '```', spacesBeforeClosingFence: 0 },
     };
   }
   return spelling;
@@ -129,17 +136,18 @@ export function changedSpelling(type: NodeType, meaning: Attrs, value: unknown, 
 
 function bullet(pattern: string | undefined): string {
   switch (pattern) {
-    case 'asterisk': return '*';
-    case 'plusSign': return '+';
-    default: return '-';
+    case 'asterisk':
+      return '*';
+    case 'plusSign':
+      return '+';
+    default:
+      return '-';
   }
 }
 
 /** Supply the destination list's marker and preserve the number when requested. */
-export function itemSpelling(neighbor: Node | null, parent: Node, index: number, value: unknown,
-                             keepNumber = false, originalMarker?: string): unknown {
-  const base = combine(parent.type.schema.nodes.listItem, keepNumber ? neighbor?.attrs.spelling : value,
-    value, keepNumber ? ['front'] : ['front', 'ordinary', 'back']) as Record<string, unknown> | null;
+export function itemSpelling(neighbor: Node | null, parent: Node, index: number, value: unknown, keepNumber = false, originalMarker?: string): unknown {
+  const base = combine(parent.type.schema.nodes.listItem, keepNumber ? neighbor?.attrs.spelling : value, value, keepNumber ? ['front'] : ['front', 'ordinary', 'back']) as Record<string, unknown> | null;
   const old = typeof base?.marker === 'string' ? base.marker : '-';
   const pattern = parent.attrs.spelling?.pattern;
   let marker = neighbor?.attrs.spelling?.marker ?? bullet(pattern);
@@ -152,8 +160,12 @@ export function itemSpelling(neighbor: Node | null, parent: Node, index: number,
     if (!Number.isFinite(number)) number = parent.attrs.startNumber + index;
     marker = number + (pattern === 'decimalRightParenthesis' ? ')' : '.');
   }
-  return { ...base, marker, continuationIndent: typeof base?.continuationIndent === 'number'
-    ? base.continuationIndent + marker.length - old.length : null };
+  return {
+    ...base,
+    marker,
+    continuationIndent: typeof base?.continuationIndent === 'number'
+      ? base.continuationIndent + marker.length - old.length : null,
+  };
 }
 
 /** Movement keeps every record except the marker required by its destination shell. */
@@ -179,8 +191,9 @@ export function looseList(list: Node, arriving?: Node): boolean {
     const item = list.child(index);
     if (item === arriving) continue;
     if (index && blankBoundary(list.child(index - 1), item)) return true;
-    for (let child = 1; child < item.childCount; child++) if (blankBoundary(item.child(child - 1), item.child(child)))
-      return true;
+    for (let child = 1; child < item.childCount; child++)
+      if (blankBoundary(item.child(child - 1), item.child(child)))
+        return true;
   }
   return false;
 }
@@ -244,22 +257,27 @@ export function adoptContent(content: Fragment, from: ResolvedPos, to: ResolvedP
     const count = neighborBlankLines(from.parent, from.index(), to.index());
     return Fragment.fromArray(content.content.map((item, index) => {
       if (item.type !== item.type.schema.nodes.listItem) return item;
-      const spelling = itemSpelling(neighbor, from.parent, from.index() + index, item.attrs.spelling, true,
-        item.attrs.spelling?.marker) as object;
-      return item.type.create({ ...item.attrs, spelling: {
-        ...spelling,
-        leadingBlankLines: index
-          ? 0 : Math.max(0, count - (from.nodeBefore?.attrs.spelling?.trailingBlankLines ?? count)),
-        trailingBlankLines: index === content.childCount - 1
-          ? Math.max(0, count - (to.nodeAfter?.attrs.spelling?.leadingBlankLines ?? 0)) : count,
-      } }, item.content, item.marks);
+      const spelling = itemSpelling(neighbor, from.parent, from.index() + index, item.attrs.spelling, true, item.attrs.spelling?.marker) as object;
+      return item.type.create(
+        {
+          ...item.attrs,
+          spelling: {
+            ...spelling,
+            leadingBlankLines: index
+              ? 0 : Math.max(0, count - (from.nodeBefore?.attrs.spelling?.trailingBlankLines ?? count)),
+            trailingBlankLines: index === content.childCount - 1
+              ? Math.max(0, count - (to.nodeAfter?.attrs.spelling?.leadingBlankLines ?? 0)) : count,
+          },
+        },
+        item.content,
+        item.marks,
+      );
     }));
   }
   const nodes = [...content.content];
   for (let index = 0; index < nodes.length; index++) {
     if (nodes[index]!.type.isInGroup('list'))
-      nodes[index] = adoptList(nodes[index]!, index ? nodes[index - 1]! : from.nodeBefore,
-        index + 1 < nodes.length ? nodes[index + 1]! : to.nodeAfter);
+      nodes[index] = adoptList(nodes[index]!, index ? nodes[index - 1]! : from.nodeBefore, index + 1 < nodes.length ? nodes[index + 1]! : to.nodeAfter);
   }
   return Fragment.fromArray(nodes);
 }
@@ -271,20 +289,36 @@ function adoptList(node: Node, before: Node | null, after: Node | null): Node {
   if (!neighbor) return node;
   const template = previous ? neighbor.lastChild : neighbor.firstChild;
   const count = neighborBlankLines(neighbor, previous ? neighbor.childCount : 0);
-  const parent = node.type.create({ ...node.attrs, spelling: {
-    ...node.attrs.spelling, pattern: neighbor.attrs.spelling?.pattern, tight: neighbor.attrs.spelling?.tight,
-  } }, node.content, node.marks);
+  const parent = node.type.create(
+    {
+      ...node.attrs,
+      spelling: {
+        ...node.attrs.spelling,
+        pattern: neighbor.attrs.spelling?.pattern,
+        tight: neighbor.attrs.spelling?.tight,
+      },
+    },
+    node.content,
+    node.marks,
+  );
   return parent.copy(Fragment.fromArray(node.content.content.map((item, index) => {
     const marker = item.attrs.spelling?.marker
       ?? (node.type === node.type.schema.nodes.orderedList ? String(node.attrs.startNumber + index) + '.' : undefined);
     const frame = itemSpelling(template, parent, index, item.attrs.spelling, true, marker) as object;
-    return item.type.create({ ...item.attrs, spelling: {
-      ...frame,
-      leadingBlankLines: !index && previous
-        ? Math.max(0, count - (previous.lastChild?.attrs.spelling?.trailingBlankLines ?? count)) : 0,
-      trailingBlankLines: index === node.childCount - 1 && following
-        ? Math.max(0, count - (following.firstChild?.attrs.spelling?.leadingBlankLines ?? 0)) : count,
-    } }, item.content, item.marks);
+    return item.type.create(
+      {
+        ...item.attrs,
+        spelling: {
+          ...frame,
+          leadingBlankLines: !index && previous
+            ? Math.max(0, count - (previous.lastChild?.attrs.spelling?.trailingBlankLines ?? count)) : 0,
+          trailingBlankLines: index === node.childCount - 1 && following
+            ? Math.max(0, count - (following.firstChild?.attrs.spelling?.leadingBlankLines ?? 0)) : count,
+        },
+      },
+      item.content,
+      item.marks,
+    );
   })));
 }
 
@@ -318,8 +352,7 @@ export function keepOuterFrames(shapes: readonly Shape[], node: Node, authored: 
     const reading = authored.get(shape)!;
     if (!reading.attrs.spelling) continue;
     const spelling = { ...reading.attrs.spelling };
-    for (const [boundary, keep] of [['leadingBlankLines', index === 0],
-      ['trailingBlankLines', index === shapes.length - 1]] as const) {
+    for (const [boundary, keep] of [['leadingBlankLines', index === 0], ['trailingBlankLines', index === shapes.length - 1]] as const) {
       if (!keep) continue;
       if (node.attrs.spelling?.[boundary] === undefined) delete spelling[boundary];
       else spelling[boundary] = node.attrs.spelling[boundary];
@@ -338,15 +371,17 @@ export function compatibleLists(left: Node, right: Node): boolean {
 /** The item's number as written under its shell's numbering mode. */
 export function listNumber(list: Node, index: number): number {
   switch (list.attrs.spelling?.numbering) {
-    case 'constant': return list.attrs.startNumber;
-    case null: return Number.parseInt(list.child(index).attrs.spelling.marker, 10);
-    default: return list.attrs.startNumber + index;
+    case 'constant':
+      return list.attrs.startNumber;
+    case null:
+      return Number.parseInt(list.child(index).attrs.spelling.marker, 10);
+    default:
+      return list.attrs.startNumber + index;
   }
 }
 
 /** Rebuild a list from retained items and the original boundaries of its first and last lines. */
-export function listShell(shell: Node, children: readonly Node[], first: ResolvedPos, last: ResolvedPos,
-                          numbers: readonly number[] | null): Node {
+export function listShell(shell: Node, children: readonly Node[], first: ResolvedPos, last: ResolvedPos, numbers: readonly number[] | null): Node {
   let items = children;
   const attrs = { ...shell.attrs };
   let spelling = shell.attrs.spelling;
@@ -358,9 +393,11 @@ export function listShell(shell: Node, children: readonly Node[], first: Resolve
       items = children.map((item, index) => numberedItem(item, numbers[index]!, shell));
     }
   }
-  if (first.index() > 0) spelling = {
-    ...spelling, leadingBlankLines: first.nodeAfter!.attrs.spelling?.leadingBlankLines ?? 0,
-  };
+  if (first.index() > 0)
+    spelling = {
+      ...spelling,
+      leadingBlankLines: first.nodeAfter!.attrs.spelling?.leadingBlankLines ?? 0,
+    };
   if (items.at(-1) !== shell.lastChild) {
     let trailing = last.nodeAfter!.attrs.spelling?.trailingBlankLines;
     if (trailing === undefined && last.parent.type.isInGroup('list'))

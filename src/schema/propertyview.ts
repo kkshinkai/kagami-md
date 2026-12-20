@@ -6,24 +6,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
-import { Plugin, type EditorState } from 'prosemirror-state';
 import type { PluginView } from 'prosemirror-state';
+import { type EditorState, Plugin } from 'prosemirror-state';
 import type { Decoration, DecorationSource, EditorView, NodeView, ViewMutationRecord } from 'prosemirror-view';
-import { elementRect, syncControlExpanded, unregisteredControl, type RegisteredControl } from '../editor/widget.js';
-import type { EditorLoc } from '../source/index.js';
-import {
-  registerBlockView, registerNodeView, syncNodeViewSequence, nodeView, type BlockView, type HandleTarget,
-  type ChildSequence
-} from '../editor/blockview.js';
+import { type BlockView, type ChildSequence, type HandleTarget, nodeView, registerBlockView, registerNodeView, syncNodeViewSequence } from '../editor/blockview.js';
 import type { DOMNode } from '../editor/dom.js';
 import type { KagamiMD } from '../editor/editor.js';
 import { routeHistoryKey } from '../editor/input.js';
+import { elementRect, type RegisteredControl, syncControlExpanded, unregisteredControl } from '../editor/widget.js';
+import type { EditorLoc } from '../source/index.js';
 import { canRunCommand } from '../state/input.js';
 import { schema } from '../types/schema.js';
-import {
-  activeScalarPos, convertibleFrontmatterTypes, frontmatterKey, frontmatterTypeIcons, frontmatterValueType,
-  insertFrontmatterEntry, isFlowCollection, isYAMLCollection, setFrontmatterBoolean,
-} from './frontmatter.js';
+import { activeScalarPos, convertibleFrontmatterTypes, frontmatterKey, frontmatterTypeIcons, frontmatterValueType, insertFrontmatterEntry, isFlowCollection, isYAMLCollection, setFrontmatterBoolean } from './frontmatter.js';
 import { FrontmatterView } from './frontmatterview.js';
 
 /** Plugin view coordinating property view synchronization, editable toggles, and scalar focus markers. */
@@ -225,9 +219,7 @@ export function createSequenceIndexBadge(document: Document, index = 1): Sequenc
 }
 
 /** Mount a property view for a scalar or collection, wrapping sequence items in an indexed `EntryView`. */
-function valueView(node: Node, view: EditorView, getPos: () => number | undefined,
-  remember: <T extends PropertyView>(node: T) => T, forget: (node: PropertyView) => void,
-  editor?: KagamiMD): NodeView {
+function valueView(node: Node, view: EditorView, getPos: () => number | undefined, remember: <T extends PropertyView>(node: T) => T, forget: (node: PropertyView) => void, editor?: KagamiMD): NodeView {
   let value: PropertyView;
   if (node.type === schema.nodes.yamlScalar && node.attrs.tag === 'boolean')
     value = remember(new BooleanView(node, view, getPos, forget));
@@ -250,8 +242,7 @@ class ScalarView implements PropertyView {
   readonly contentDOM: HTMLDivElement;
   readonly brush = false;
 
-  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined,
-    private readonly forget: (node: PropertyView) => void) {
+  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly forget: (node: PropertyView) => void) {
     this.dom = view.dom.ownerDocument.createElement('div');
     this.contentDOM = this.dom;
     registerNodeView(this);
@@ -309,9 +300,7 @@ class EntryView implements PropertyView {
   private destroyed = false;
 
   /** Mount a property or item and register its button while the structured editor is available. */
-  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined,
-    private readonly forget: (node: PropertyView) => void, private readonly editor?: KagamiMD,
-    private readonly value?: PropertyView) {
+  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly forget: (node: PropertyView) => void, private readonly editor?: KagamiMD, private readonly value?: PropertyView) {
     const doc = view.dom.ownerDocument;
     this.dom = doc.createElement('div');
     this.dom.className = node.type === schema.nodes.yamlPair ? 'md-yaml-property' : 'md-yaml-item';
@@ -495,8 +484,7 @@ class CollectionView implements PropertyView {
   private readonly button: HTMLButtonElement;
   private readonly seq: ChildSequence;
 
-  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined,
-    private readonly forget: (node: PropertyView) => void) {
+  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly forget: (node: PropertyView) => void) {
     const doc = view.dom.ownerDocument;
     this.dom = doc.createElement('div');
     this.dom.className = node.type === schema.nodes.yamlMapping ? 'md-yaml-map' : 'md-yaml-array';
@@ -585,8 +573,7 @@ class BooleanView implements PropertyView {
   private readonly marker: HTMLSpanElement;
   private readonly checkbox: HTMLInputElement;
 
-  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined,
-    private readonly forget: (node: PropertyView) => void) {
+  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly forget: (node: PropertyView) => void) {
     const doc = view.dom.ownerDocument;
     this.dom = doc.createElement('div');
     this.dom.className = 'md-yaml-scalar md-yaml-boolean';
@@ -632,7 +619,11 @@ class BooleanView implements PropertyView {
   stopEvent(event: Event): boolean { return this.marker.contains(event.target as DOMNode); }
   ignoreMutation(): boolean { return true; }
   destroy(): void {
-    this.checkbox.onchange = this.checkbox.onpointerdown = this.checkbox.onmousedown = this.checkbox.onkeydown = null;
+    this.checkbox.onchange =
+      this.checkbox.onpointerdown =
+      this.checkbox.onmousedown =
+      this.checkbox.onkeydown =
+        null;
     this.forget(this);
   }
 }

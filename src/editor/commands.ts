@@ -6,19 +6,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
-import { TextSelection, type Command as PMCommand, type EditorState, type Transaction } from 'prosemirror-state';
+import { type Command as PMCommand, type EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import { CellSelection } from 'prosemirror-tables';
 import { calloutToQuote, setCalloutType } from '../schema/callout.js';
 import { setCodeLanguage } from '../schema/code.js';
-import {
-  changeFrontmatterType, entryAt, insertFrontmatterEntry, moveFrontmatterEntry, removeFrontmatterEntry, setFrontmatterFlow,
-} from '../schema/frontmatter.js';
+import { changeFrontmatterType, entryAt, insertFrontmatterEntry, moveFrontmatterEntry, removeFrontmatterEntry, setFrontmatterFlow } from '../schema/frontmatter.js';
 import type { EditorLoc } from '../source/index.js';
 import { isolateHistory } from '../state/history.js';
 import type { KagamiState } from '../state/state.js';
-import {
-  alignTableColumns, deleteTableColumn, deleteTableRow, insertTableAxis, moveTableColumn, moveTableRow, onTableAxis, tableGrid,
-} from '../table/table.js';
+import { alignTableColumns, deleteTableColumn, deleteTableRow, insertTableAxis, moveTableColumn, moveTableRow, onTableAxis, tableGrid } from '../table/table.js';
 import type { KagamiMD } from './editor.js';
 
 /** Execute a document command. Unresolvable positions, indices, and text ranges leave the state untouched. */
@@ -57,8 +53,10 @@ export function executeDocumentCommand(state: KagamiState, command: KagamiState.
     }
     case 'move-table-axis': {
       const { axis, index } = command.target;
-      if (!Number.isSafeInteger(index) || index < 0 ||
-          !Number.isSafeInteger(command.toIndex) || command.toIndex < 0) return false;
+      if (
+        !Number.isSafeInteger(index) || index < 0 ||
+        !Number.isSafeInteger(command.toIndex) || command.toIndex < 0
+      ) return false;
       const move = axis === 'row' ? moveTableRow(index, command.toIndex) : moveTableColumn(index, command.toIndex);
       return state.runCommand(onTableAxis(pos, axis, index, move));
     }
@@ -96,7 +94,7 @@ export function executeEditorCommand(editor: KagamiMD, command: KagamiMD.Command
 /** Translate a mounted block or table command into its document-coordinate equivalent, or return null. */
 function resolveMountedCommand(
   editor: KagamiMD,
-  command: Exclude<KagamiMD.Command, { readonly type: 'apply-trigger' | 'dismiss-trigger' | 'replace-text' }>,
+  command: Exclude<KagamiMD.Command, { readonly type: 'apply-trigger' | 'dismiss-trigger' | 'replace-text'; }>,
 ): KagamiMD.DocumentCommand | null {
   switch (command.type) {
     case 'set-code-block-language':

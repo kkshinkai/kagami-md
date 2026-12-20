@@ -8,17 +8,17 @@
 import type { Node } from 'prosemirror-model';
 import type { EditorState, Selection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
-import { blockDropIntents, moveBlocks, type DropIntent } from './blockdrop.js';
-import { BlockSelection, type BlockRange } from '../state/selection.js';
-import { beginOwnedPointerSelection, endOwnedPointerSelection } from './selection.js';
-import { autoScroll, visibleDropRegion } from './coords.js';
+import { type BlockRange, BlockSelection } from '../state/selection.js';
 import type { BlockLayout } from './blockdrag.js';
+import { blockDropIntents, type DropIntent, moveBlocks } from './blockdrop.js';
 import type { BlockHandle } from './blockhandle.js';
-import { dropIntentAtPoint, measureDropIntents, DropCursor, type RenderedIntent } from './dropcursor.js';
-import { mountDragImage, positionDragImage, type DragImage } from './dragimage.js';
+import { autoScroll, visibleDropRegion } from './coords.js';
+import { type DragImage, mountDragImage, positionDragImage } from './dragimage.js';
+import { DropCursor, dropIntentAtPoint, measureDropIntents, type RenderedIntent } from './dropcursor.js';
+import { beginOwnedPointerSelection, endOwnedPointerSelection } from './selection.js';
 
 interface Drag {
-  mouse: { x: number; y: number };
+  mouse: { x: number; y: number; };
   intents: DropIntent[];
   source: BlockRange;
   origin: Selection;
@@ -150,8 +150,7 @@ export class BlockGesture {
     const blocks = this.layout.measure();
     const targets = measureDropIntents(this.view, blocks, session.intents);
     const region = visibleDropRegion(this.view.dom);
-    const inside =
-      session.mouse.x >= region.left &&
+    const inside = session.mouse.x >= region.left &&
       session.mouse.x <= region.right &&
       session.mouse.y >= region.top &&
       session.mouse.y <= region.bottom;
@@ -197,10 +196,9 @@ export class BlockGesture {
     }
     // Compute while the presentation and document used by the preview are still owned. Clear
     // the session before dispatch: native reconciliation can synchronously update this View.
-    const tr =
-      session.active && session.intent
-        ? moveBlocks(this.view.state, session.source, session.intent.intent)
-        : null;
+    const tr = session.active && session.intent
+      ? moveBlocks(this.view.state, session.source, session.intent.intent)
+      : null;
     this.session = undefined;
     if (tr) this.view.dispatch(tr);
     this.release();

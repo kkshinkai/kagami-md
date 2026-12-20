@@ -5,10 +5,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Fragment, NodeRange, Slice, type Node } from 'prosemirror-model';
+import { Fragment, type Node, NodeRange, Slice } from 'prosemirror-model';
 import { liftTarget, ReplaceAroundStep, Transform } from 'prosemirror-transform';
-import { setAttributes } from './frames.js';
 import { applyFrames } from './boundaries.js';
+import { setAttributes } from './frames.js';
 
 interface Frame {
   readonly node: Node;
@@ -55,8 +55,7 @@ function readBlocks(content: Fragment, start: number, frames: readonly Frame[], 
 
 /** The original occurrences and native mapping shared by one forest replacement. */
 class ReframeContext {
-  constructor(readonly tr: Transform, readonly start: number, readonly depth: number,
-              readonly before: readonly Block[]) {}
+  constructor(readonly tr: Transform, readonly start: number, readonly depth: number, readonly before: readonly Block[]) {}
 
   point(index: number): number {
     const block = this.before[index]!;
@@ -86,8 +85,10 @@ class ReframeContext {
     const frames = [...block.frames];
     let at = this.tr.doc.resolve(this.point(index));
     let subjectDepth = at.depth + Number(block.node.isLeaf);
-    if (this.common(frames, index, subjectDepth) === frames.length &&
-      subjectDepth === this.depth + frames.length + 1) return;
+    if (
+      this.common(frames, index, subjectDepth) === frames.length &&
+      subjectDepth === this.depth + frames.length + 1
+    ) return;
     /** Carry a retained frame with its first block; place its later blocks separately. */
     let joined = 0;
     while (frames.length && subjectDepth > this.depth + 1) {
@@ -111,8 +112,10 @@ class ReframeContext {
     const common = this.common(frames, index, subjectDepth);
     let base = this.depth + common;
     const subject = subjectDepth > at.depth ? at.nodeAfter! : at.node(subjectDepth);
-    while (base > this.depth &&
-      !at.node(base).canReplaceWith(at.node(base).childCount, at.node(base).childCount, subject.type)) base--;
+    while (
+      base > this.depth &&
+      !at.node(base).canReplaceWith(at.node(base).childCount, at.node(base).childCount, subject.type)
+    ) base--;
     const carried = at.depth + Number(block.node.isLeaf) - subjectDepth;
     while (subjectDepth - 1 > base) {
       const from = at.before(subjectDepth);
@@ -138,9 +141,13 @@ class ReframeContext {
     for (let i = missing.length - 1; i >= 0; i--) slice = Fragment.from(missing[i]!.node.copy(slice));
     const from = at.before(subjectDepth);
     const to = from + (subjectDepth > at.depth ? block.node.nodeSize : at.node(subjectDepth).nodeSize);
-    if (missing.length) applyFrames(this.tr, new Transform(this.tr.doc).step(
-      new ReplaceAroundStep(from - shared, to, from, to,
-        new Slice(slice, shared, 0), missing.length - shared, true)));
+    if (missing.length)
+      applyFrames(
+        this.tr,
+        new Transform(this.tr.doc).step(
+          new ReplaceAroundStep(from - shared, to, from, to, new Slice(slice, shared, 0), missing.length - shared, true),
+        ),
+      );
     if (joined) {
       const current = this.tr.doc.resolve(this.point(index));
       const subject = current.depth + Number(block.node.isLeaf) - carried;

@@ -5,33 +5,26 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { CorrectionFields } from '../state/correction.js';
-import { compositionState, compositionCommit } from '../state/input.js';
-import { parseFrontmatterOpening } from '../syntax/index.js';
-import { Fragment, Slice, type Node, type ResolvedPos } from 'prosemirror-model';
-import { isolateHistory } from '../state/history.js';
-import { getParser } from '../state/parser.js';
-import {
-  NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command as PMCommand, type EditorState,
-  type Transaction
-} from 'prosemirror-state';
+import { Fragment, type Node, type ResolvedPos, Slice } from 'prosemirror-model';
+import { type Command as PMCommand, type EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import { ReplaceStep } from 'prosemirror-transform';
 import type { EditorView } from 'prosemirror-view';
 import type { KagamiMD } from '../editor/editor.js';
-import { insert, normalize, remove, replace, update } from '../transform/transform.js';
-import {
-  BlockSelection, blockAtPosition, commonBlockRange, selectableBlocks, selectedBlocks, type SelectableBlock,
-} from '../state/selection.js';
-import {
-  closestInVisualRow, frontmatterInputPlugin, groupVisualRows,
-} from './frontmatterinput.js';
-import { propertyViews, scalarDOM } from './propertyview.js';
-import type { YAMLSourceView } from './yamlsourceview.js';
+import { PluginDesc } from '../editor/plugin.js';
 import { fieldSource, frontMatterSource } from '../parse/field.js';
 import { parseFrontMatter } from '../parse/parse.js';
 import { inferYAMLScalar } from '../parse/scalar.js';
+import type { CorrectionFields } from '../state/correction.js';
+import { isolateHistory } from '../state/history.js';
+import { compositionCommit, compositionState } from '../state/input.js';
+import { getParser } from '../state/parser.js';
+import { blockAtPosition, BlockSelection, commonBlockRange, type SelectableBlock, selectableBlocks, selectedBlocks } from '../state/selection.js';
+import { parseFrontmatterOpening } from '../syntax/index.js';
+import { insert, normalize, remove, replace, update } from '../transform/transform.js';
 import { schema } from '../types/schema.js';
-import { PluginDesc } from '../editor/plugin.js';
+import { closestInVisualRow, frontmatterInputPlugin, groupVisualRows } from './frontmatterinput.js';
+import { propertyViews, scalarDOM } from './propertyview.js';
+import type { YAMLSourceView } from './yamlsourceview.js';
 
 /** Structured YAML properties, their mounted view session, and input. */
 export function frontmatter(): PluginDesc[] {
@@ -47,8 +40,10 @@ export function normalizeFrontmatterSelection(tr: Transaction): boolean {
   const first = tr.doc.firstChild;
   if (!first?.type.isInGroup('frontMatter')) return false;
   const sel = tr.selection;
-  if (sel instanceof TextSelection && sel.$from.sameParent(sel.$to) &&
-      sel.$from.parent.type === schema.nodes.yamlScalar && sel.$from.parent.attrs.tag === 'boolean') {
+  if (
+    sel instanceof TextSelection && sel.$from.sameParent(sel.$to) &&
+    sel.$from.parent.type === schema.nodes.yamlScalar && sel.$from.parent.attrs.tag === 'boolean'
+  ) {
     tr.setSelection(NodeSelection.create(tr.doc, sel.$from.before()));
     return true;
   }
@@ -76,11 +71,13 @@ export function normalizeFrontmatterSelection(tr: Transaction): boolean {
 export function correctFrontmatter(tr: Transaction, fields: CorrectionFields, old: EditorState): void {
   const previous = old.selection.$head;
   if (previous.parent.type === schema.nodes.yamlScalar) {
-    const position = fields.mapping(tr).mapResult(previous.before(), 1);
+    const position = fields.mapping.mapResult(previous.before(), 1);
     const scalar = tr.doc.nodeAt(position.pos);
     // Re-normalize a scalar only after the caret actually leaves it, avoiding quote rewrites mid-typing.
-    if (!position.deletedAcross && scalar?.type === schema.nodes.yamlScalar &&
-        (!tr.selection.$head.depth || tr.selection.$head.before() !== position.pos))
+    if (
+      !position.deletedAcross && scalar?.type === schema.nodes.yamlScalar &&
+      (!tr.selection.$head.depth || tr.selection.$head.before() !== position.pos)
+    )
       normalize(tr, position.pos, position.pos + scalar.nodeSize);
   }
   for (const position of fields.textblocks(tr)) {
@@ -111,7 +108,10 @@ export interface FrontmatterDraft {
 }
 
 /** Presentation state held while an editor view is mounted. */
-export interface FrontmatterSession { readonly collapsed: boolean; readonly source: FrontmatterDraft | null }
+export interface FrontmatterSession {
+  readonly collapsed: boolean;
+  readonly source: FrontmatterDraft | null;
+}
 
 export const frontmatterKey = new PluginKey<FrontmatterSession>('frontmatter');
 
@@ -134,10 +134,15 @@ export function frontmatterValueType(node: Node): KagamiMD.FrontmatterValueType 
   if (node.type === schema.nodes.yamlMapping) return 'object';
   if (node.type === schema.nodes.yamlSequence) return 'array';
   switch (node.attrs.tag) {
-    case 'integer': case 'float': return 'number';
-    case 'boolean': return 'boolean';
-    case 'null': return 'null';
-    default: return 'string';
+    case 'integer':
+    case 'float':
+      return 'number';
+    case 'boolean':
+      return 'boolean';
+    case 'null':
+      return 'null';
+    default:
+      return 'string';
   }
 }
 
@@ -159,13 +164,14 @@ export function convertedFrontmatterValue(value: Node, type: KagamiMD.Frontmatte
     if (type === 'array' && value.type === schema.nodes.yamlMapping)
       return schema.nodes.yamlSequence.create({ flow }, value.content.content.map(pair => pair.child(1)));
     if (type === 'object' && value.type === schema.nodes.yamlSequence)
-      return schema.nodes.yamlMapping.create({ flow },
-        value.content.content.map(child => schema.nodes.yamlPair.create(null, [newValue('string'), child])));
+      return schema.nodes.yamlMapping.create({ flow }, value.content.content.map(child => schema.nodes.yamlPair.create(null, [newValue('string'), child])));
     if (!value.childCount) return newValue(type);
     if (value.childCount !== 1) return null;
     const only = value.firstChild!;
-    if (value.type === schema.nodes.yamlMapping &&
-      (only.firstChild!.textContent || only.firstChild!.type !== schema.nodes.yamlScalar)) return null;
+    if (
+      value.type === schema.nodes.yamlMapping &&
+      (only.firstChild!.textContent || only.firstChild!.type !== schema.nodes.yamlScalar)
+    ) return null;
     const inner = value.type === schema.nodes.yamlMapping ? only.child(1) : only;
     return convertedFrontmatterValue(inner, type);
   }
@@ -188,8 +194,7 @@ export function convertibleFrontmatterTypes(value: Node): readonly KagamiMD.Fron
 }
 
 /** Convert a property's value, or replace it with the chosen type's empty value. */
-export function changeFrontmatterType(state: EditorState, pos: number,
-  type: KagamiMD.FrontmatterValueType): Transaction | null {
+export function changeFrontmatterType(state: EditorState, pos: number, type: KagamiMD.FrontmatterValueType): Transaction | null {
   const entry = entryAt(state.doc, pos);
   if (!entry) return null;
   const { value } = entry;
@@ -221,8 +226,10 @@ export function setFrontmatterFlow(state: EditorState, pos: number, flow: boolea
     value.node.descendants((child, offset, parent) => {
       const childPos = value.pos + 1 + offset;
       if (isYAMLCollection(child) && !isFlowCollection(child)) update(tr, childPos, { flow: true });
-      if (parent?.type === schema.nodes.yamlSequence && child.type === schema.nodes.yamlScalar &&
-          child.attrs.tag === 'null' && child.content.size === 0) {
+      if (
+        parent?.type === schema.nodes.yamlSequence && child.type === schema.nodes.yamlScalar &&
+        child.attrs.tag === 'null' && child.content.size === 0
+      ) {
         emptySequenceNulls.push(childPos);
       }
     });
@@ -279,8 +286,10 @@ export function removeFrontmatterEntry(state: EditorState, pos: number, bias: -1
 /** Set the text of an atomic boolean value in its own history event. */
 export function setFrontmatterBoolean(state: EditorState, pos: number, checked: boolean): Transaction | null {
   const node = state.doc.nodeAt(pos);
-  if (node?.type !== schema.nodes.yamlScalar || node.attrs.tag !== 'boolean' ||
-    node.textContent.toLowerCase() === String(checked)) return null;
+  if (
+    node?.type !== schema.nodes.yamlScalar || node.attrs.tag !== 'boolean' ||
+    node.textContent.toLowerCase() === String(checked)
+  ) return null;
   const tr = isolateHistory(state.tr).insertText(String(checked), pos + 1, pos + node.nodeSize - 1);
   return edit(tr.setSelection(NodeSelection.create(tr.doc, pos)));
 }
@@ -480,9 +489,11 @@ function clampShiftFromBody(
   const bodyStart = TextSelection.near(state.doc.resolve(frontmatterSize), 1).from;
   if (axis === 'horizontal' && selection.head <= bodyStart) return 'clamp';
   const $head = selection.$head;
-  if (axis === 'vertical' && $head.sameParent(state.doc.resolve(bodyStart)) &&
-      !$head.parent.textBetween(0, $head.parentOffset, '\n', '\n').includes('\n') &&
-      (!view || view.endOfTextblock('up', state))) {
+  if (
+    axis === 'vertical' && $head.sameParent(state.doc.resolve(bodyStart)) &&
+    !$head.parent.textBetween(0, $head.parentOffset, '\n', '\n').includes('\n') &&
+    (!view || view.endOfTextblock('up', state))
+  ) {
     if (selection.head > bodyStart) {
       return TextSelection.create(state.doc, selection.anchor, bodyStart);
     }
@@ -994,7 +1005,7 @@ class FieldGrid {
   }
 
   /** Return the visual row index and measured box containing `scalarPos`, or `null` when unmounted. */
-  rowItem(scalarPos: number): { readonly rowIndex: number; readonly item: MeasuredField } | null {
+  rowItem(scalarPos: number): { readonly rowIndex: number; readonly item: MeasuredField; } | null {
     const rowIndex = this.rows.findIndex(row => row.some(item => item.field.pos === scalarPos));
     if (rowIndex < 0) return null;
     const item = this.rows[rowIndex]!.find(entry => entry.field.pos === scalarPos)!;
@@ -1097,12 +1108,18 @@ function hasFlowAncestor(doc: Node, pos: number): boolean {
 /** Construct an empty default value node matching a front matter property `type`. */
 function newValue(type: KagamiMD.FrontmatterValueType): Node {
   switch (type) {
-    case 'object': return schema.nodes.yamlMapping.create({ flow: true });
-    case 'array': return schema.nodes.yamlSequence.create({ flow: true });
-    case 'number': return schema.nodes.yamlScalar.create({ tag: 'integer' }, schema.text('0'));
-    case 'boolean': return schema.nodes.yamlScalar.create({ tag: 'boolean' }, schema.text('false'));
-    case 'null': return schema.nodes.yamlScalar.create({ tag: 'null' }, schema.text('null'));
-    case 'string': return schema.nodes.yamlScalar.create({ tag: 'string' });
+    case 'object':
+      return schema.nodes.yamlMapping.create({ flow: true });
+    case 'array':
+      return schema.nodes.yamlSequence.create({ flow: true });
+    case 'number':
+      return schema.nodes.yamlScalar.create({ tag: 'integer' }, schema.text('0'));
+    case 'boolean':
+      return schema.nodes.yamlScalar.create({ tag: 'boolean' }, schema.text('false'));
+    case 'null':
+      return schema.nodes.yamlScalar.create({ tag: 'null' }, schema.text('null'));
+    case 'string':
+      return schema.nodes.yamlScalar.create({ tag: 'string' });
   }
 }
 
@@ -1297,8 +1314,10 @@ function edit(tr: Transaction): Transaction { return isolateHistory(tr).scrollIn
 function readOpening(transactions: readonly Transaction[], old: EditorState, tr: Transaction): Transaction | null {
   const first = tr.doc.firstChild;
   const selected = tr.selection;
-  if (first?.type !== schema.nodes.paragraph || !(selected instanceof TextSelection) ||
-      !selected.empty || selected.$head.depth !== 1 || selected.$head.index(0)) return null;
+  if (
+    first?.type !== schema.nodes.paragraph || !(selected instanceof TextSelection) ||
+    !selected.empty || selected.$head.depth !== 1 || selected.$head.index(0)
+  ) return null;
   const composition = compositionState(old);
   const committed = transactions.some(tr => tr.getMeta(compositionCommit)) &&
     composition?.activeTextblockPos === 0 && composition.inputHistory !== null;
@@ -1308,8 +1327,10 @@ function readOpening(transactions: readonly Transaction[], old: EditorState, tr:
   for (const tr of transactions) {
     for (let i = 0; i < tr.steps.length; i++) {
       const step = tr.steps[i]!;
-      if (step instanceof ReplaceStep && !step.slice.openStart && !step.slice.openEnd &&
-          step.slice.content.content.every(node => node.isInline)) {
+      if (
+        step instanceof ReplaceStep && !step.slice.openStart && !step.slice.openEnd &&
+        step.slice.content.content.every(node => node.isInline)
+      ) {
         const doc = tr.docs[i]!;
         const from = doc.resolve(step.from);
         const to = doc.resolve(step.to);

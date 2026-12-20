@@ -6,9 +6,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Fragment, type Node, type ResolvedPos } from 'prosemirror-model';
-import { TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
-import { reframe } from '../transform/reframe.js';
+import { type EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import { compatibleLists, listNumber, listShell, movedItem } from '../transform/frames.js';
+import { reframe } from '../transform/reframe.js';
 import { insert } from '../transform/transform.js';
 
 /** The sibling run found from the selected lines, including its immediate neighbors. */
@@ -164,8 +164,9 @@ class ReadContext {
     } else if (node.type === types.blockQuote) {
       if (line.selected) this.lines.push({ ...line, kind: 'quote', head: node });
       else this.children(node.content, pos + 1, {
-        ...inside, quotes: [...frame.quotes, { node, pos, level: frame.level }],
-      });
+          ...inside,
+          quotes: [...frame.quotes, { node, pos, level: frame.level }],
+        });
     } else if (node.type === types.callout || node.type === types.footnoteDefinition) {
       const head = node.firstChild!;
       const kind = node.type === types.callout ? 'callout' : 'footnote';
@@ -173,8 +174,13 @@ class ReadContext {
       let offset = pos + 1 + head.nodeSize;
       for (let index = 1; index < node.childCount; index++) {
         const child = node.child(index);
-        this.block(child, offset, inside, kind === 'footnote' &&
-          (index === 1 || this.selected.has(pos + 1 + head.nodeSize)));
+        this.block(
+          child,
+          offset,
+          inside,
+          kind === 'footnote' &&
+            (index === 1 || this.selected.has(pos + 1 + head.nodeSize)),
+        );
         offset += child.nodeSize;
       }
     } else {
@@ -190,8 +196,7 @@ class ReadContext {
      * container is read too, so its interior lines have their own levels. */
     const interior = !selected && (head.type === node.type.schema.nodes.blockQuote ||
       head.type === node.type.schema.nodes.callout || head.type === node.type.schema.nodes.footnoteDefinition);
-    this.lines.push({ ...frame, kind: carrier ? 'carrier' : 'item', node, pos,
-      head: carrier || interior ? null : head, selected, shell, index, fixed });
+    this.lines.push({ ...frame, kind: carrier ? 'carrier' : 'item', node, pos, head: carrier || interior ? null : head, selected, shell, index, fixed });
     const inside = { level: frame.level + 1, quotes: frame.quotes, parent: pos, ownerShell: shell };
     let offset = pos + 1;
     for (let i = 0; i < node.childCount; i++) {
@@ -205,8 +210,10 @@ class ReadContext {
 /** The end of the first line, following only the first-child path. */
 function firstLineEnd(node: Node, pos: number): number {
   const types = node.type.schema.nodes;
-  while (node.type === types.blockQuote || node.type === types.callout ||
-    node.type === types.footnoteDefinition || node.type.isInGroup('list') || node.type === types.listItem) {
+  while (
+    node.type === types.blockQuote || node.type === types.callout ||
+    node.type === types.footnoteDefinition || node.type.isInGroup('list') || node.type === types.listItem
+  ) {
     pos++;
     node = node.firstChild!;
   }
@@ -242,8 +249,10 @@ function nestLines(lines: readonly Line[], change: 1 | -1): Nested[] {
     }
     while (stack.length && stack.at(-1)!.asked >= asked) stack.pop();
     const owner = stack.at(-1);
-    if (owner && owner.quotes.length > owner.line.quotes.length &&
-      containsPrefixes(owner.line.quotes, quotes) && !containsPrefixes(owner.quotes, quotes))
+    if (
+      owner && owner.quotes.length > owner.line.quotes.length &&
+      containsPrefixes(owner.line.quotes, quotes) && !containsPrefixes(owner.quotes, quotes)
+    )
       quotes = [...owner.quotes, ...quotes.slice(owner.line.quotes.length)];
     while (stack.length) {
       const owner = stack.at(-1)!;
@@ -278,8 +287,10 @@ function canIndent(lines: readonly Nested[]): boolean {
 }
 
 function retained(node: Node, content: Fragment): Node {
-  if (node.content.childCount === content.childCount &&
-      node.content.content.every((child, index) => child === content.child(index))) return node;
+  if (
+    node.content.childCount === content.childCount &&
+    node.content.content.every((child, index) => child === content.child(index))
+  ) return node;
   return node.copy(content);
 }
 
@@ -306,8 +317,10 @@ class WriteContext {
 
   destination(nested: Nested, parent: number): Node | null {
     const { line } = nested;
-    if (this.change < 0 && line.parent !== parent && this.surviving.has(line.parent) &&
-        nested.level < line.level && line.ownerShell?.type === line.shell?.type) return line.ownerShell;
+    if (
+      this.change < 0 && line.parent !== parent && this.surviving.has(line.parent) &&
+      nested.level < line.level && line.ownerShell?.type === line.shell?.type
+    ) return line.ownerShell;
     return line.shell;
   }
 
@@ -328,8 +341,10 @@ class WriteContext {
         const content = this.lines(lines.slice(index, end), [...quotes, prefix], prefix.pos);
         nodes.push(retained(prefix.node, content));
       } else if (current.line.shell) {
-        while (end < lines.length && lines[end]!.quotes.length === quotes.length &&
-          this.share(current, lines[end]!, parent)) end++;
+        while (
+          end < lines.length && lines[end]!.quotes.length === quotes.length &&
+          this.share(current, lines[end]!, parent)
+        ) end++;
         nodes.push(this.shell(lines.slice(index, end), parent));
       } else {
         nodes.push(this.line(current));
@@ -356,8 +371,10 @@ class WriteContext {
       const renumber = this.change > 0 && (newList || sourceList);
       if (renumber || changed) {
         const start = newList ? 1 : shell.attrs.startNumber;
-        numbers = lines.map((line, index) => renumber ? start + index :
-          listNumber(line.line.shell!, line.line.index));
+        numbers = lines.map((line, index) =>
+          renumber ? start + index :
+            listNumber(line.line.shell!, line.line.index)
+        );
       }
     }
     const doc = this.tr.before;
@@ -368,7 +385,8 @@ class WriteContext {
     const { line } = nested;
     const content = this.lines(nested.children, nested.quotes, line.pos);
     switch (line.kind) {
-      case 'block': return line.node;
+      case 'block':
+        return line.node;
       case 'carrier': {
         if (content.size) return retained(line.node, content);
         const pos = this.tr.mapping.map(line.pos + 1, 1);
@@ -376,11 +394,14 @@ class WriteContext {
         const paragraph = this.tr.doc.nodeAt(pos)!;
         return retained(line.node, Fragment.from(paragraph));
       }
-      case 'quote': return retained(line.node, line.node.content.append(content));
+      case 'quote':
+        return retained(line.node, line.node.content.append(content));
       case 'item':
       case 'callout':
-      case 'footnote': return retained(line.node, Fragment.from(line.head!).append(content));
-      default: return line.kind satisfies never;
+      case 'footnote':
+        return retained(line.node, Fragment.from(line.head!).append(content));
+      default:
+        return line.kind satisfies never;
     }
   }
 }

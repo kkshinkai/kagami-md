@@ -5,13 +5,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { DOMNode } from '../editor/dom.js';
-import type { KagamiMD } from '../editor/editor.js';
 import type { Node } from 'prosemirror-model';
-import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state';
+import { type EditorState, Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import { AttrStep, Mapping, ReplaceAroundStep, ReplaceStep, StepMap } from 'prosemirror-transform';
 import { Decoration, DecorationSet, type EditorView, type ViewMutationRecord } from 'prosemirror-view';
-import { registerBlockView, type BlockView, type HandleTarget } from '../editor/blockview.js';
+import { type BlockView, type HandleTarget, registerBlockView } from '../editor/blockview.js';
+import type { DOMNode } from '../editor/dom.js';
+import type { KagamiMD } from '../editor/editor.js';
 import { changedRanges } from '../state/changes.js';
 import { schema } from '../types/schema.js';
 import { TableHandles } from './tablehandles.js';
@@ -57,14 +57,16 @@ function mapTableRevisions(tr: Transaction, previous: TableRevisions): TableRevi
     if (map !== StepMap.empty) revisions = { serial: revisions.serial, tables: revisions.tables.map(mapping, after) };
     if (step instanceof AttrStep && step.attr === 'alignments' && before.nodeAt(step.pos)?.type === schema.nodes.table)
       continue;
-    const changes = changedRanges([step], mapping);
+    const changes = changedRanges([step], mapping).ranges;
     const first = changes[0];
     if (!first) continue;
     const last = changes[changes.length - 1]!;
     const $from = before.resolve(first.from);
-    if ($from.parent.type === schema.nodes.tableParagraph && $from.sameParent(before.resolve(last.to)) &&
-        (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep) ||
-          step.slice.openStart === 0 && step.slice.openEnd === 0 && step.slice.content.content.every(node => node.isInline)))
+    if (
+      $from.parent.type === schema.nodes.tableParagraph && $from.sameParent(before.resolve(last.to)) &&
+      (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep) ||
+        step.slice.openStart === 0 && step.slice.openEnd === 0 && step.slice.content.content.every(node => node.isInline))
+    )
       continue;
     revisions = reviseTables(revisions, after, first.start, last.end);
   }
@@ -81,22 +83,22 @@ export function tableAlignment(): Plugin<DecorationSet> {
       },
       apply(tr, decorations) {
         if (!tr.docChanged) return decorations;
-        const changes = changedRanges(tr.steps, tr.mapping);
+        const { ranges, mapping } = changedRanges(tr.steps, tr.mapping);
         // Remove the cells of the blocks a change reached before mapping. A moved block can change
         // parent, while decoration subtree mapping assumes unchanged ownership.
         let next = decorations;
-        for (const change of changes) {
+        for (const change of ranges) {
           const span = blockSpan(tr.before, change.from, change.to);
           next = next.remove(next.find(span.from, span.to));
         }
         const added: Decoration[] = [];
         const drawn = new Set<number>();
-        for (const change of changes) {
+        for (const change of ranges) {
           const span = blockSpan(tr.doc, change.start, change.end);
           if (!drawn.has(span.from)) added.push(...columnAlignment(tr.doc, span.from, span.to));
           drawn.add(span.from);
         }
-        return next.map(tr.mapping, tr.doc).add(tr.doc, added);
+        return next.map(mapping, tr.doc).add(tr.doc, added);
       },
     },
     props: {
@@ -169,7 +171,7 @@ export function tableView(editor?: KagamiMD): Plugin<TableRevisions> {
 }
 
 /** The top-level blocks a range reaches, as one span; an empty span where it reaches none. */
-function blockSpan(doc: Node, from: number, to: number): { from: number; to: number } {
+function blockSpan(doc: Node, from: number, to: number): { from: number; to: number; } {
   let start = -1;
   let end = from;
   doc.nodesBetween(from, to, (block, position) => {
@@ -207,8 +209,7 @@ export class TableView implements BlockView {
   readonly table: HTMLTableElement;
   readonly handles: TableHandles;
 
-  constructor(public node: Node, readonly view: EditorView, readonly getPos: () => number | undefined,
-    private readonly remove: () => void, readonly editor?: KagamiMD) {
+  constructor(public node: Node, readonly view: EditorView, readonly getPos: () => number | undefined, private readonly remove: () => void, readonly editor?: KagamiMD) {
     const document = view.dom.ownerDocument;
     this.dom = document.createElement('div');
     this.dom.className = 'kagami-table-drag';

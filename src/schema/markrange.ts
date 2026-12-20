@@ -5,14 +5,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  ATXClosingSequenceSyntax, BackslashEscapeSyntax, CalloutDeclarationSyntax,
-  CharacterReferenceSyntax, DelimitedSyntax, HardLineBreakSyntax, LinkSyntax,
-  PendingSyntax, SoftLineBreakSyntax, TaskMarkerSyntax, Syntax,
-  type Bindings, type Parser, type Phrasing,
-} from '../syntax/index.js';
 import { defaultParser } from '../state/parser.js';
-import { inlineBody, inlineFormat, type InlineBranch, type InlineFormat } from './inlineformat.js';
+import { ATXClosingSequenceSyntax, BackslashEscapeSyntax, type Bindings, CalloutDeclarationSyntax, CharacterReferenceSyntax, DelimitedSyntax, HardLineBreakSyntax, LinkSyntax, type Parser, PendingSyntax, type Phrasing, SoftLineBreakSyntax, Syntax, TaskMarkerSyntax } from '../syntax/index.js';
+import { inlineBody, type InlineBranch, type InlineFormat, inlineFormat } from './inlineformat.js';
 
 type UnitKind = 'text' | 'literal' | 'break' | 'syntax';
 interface Unit {
@@ -27,9 +22,16 @@ interface Unit {
   active: boolean;
   frame: InlineBranch | null;
 }
-interface Branch { kind: 'branch'; syntax: InlineBranch; children: Tree[] }
+interface Branch {
+  kind: 'branch';
+  syntax: InlineBranch;
+  children: Tree[];
+}
 type Tree = Unit | Branch;
-interface Piece { text: string; origin: number | null }
+interface Piece {
+  text: string;
+  origin: number | null;
+}
 interface Scope {
   from: number;
   to: number;
@@ -50,7 +52,7 @@ export class MarkRange {
     readonly format: InlineFormat,
     readonly mode: Phrasing,
     readonly parser: Parser = defaultParser,
-    readonly bindings?: Bindings
+    readonly bindings?: Bindings,
   ) {
     if (from < 0 || to < from || to > analysis.value.length) {
       throw new RangeError('Formatting range is outside its source');
@@ -108,8 +110,15 @@ export class MarkRange {
 
 export namespace MarkRange {
   export type Coverage = 'none' | 'off' | 'on' | 'mixed';
-  export interface Analysis { value: string; children: readonly Syntax[] }
-  export interface Edit { from: number; to: number; text: string }
+  export interface Analysis {
+    value: string;
+    children: readonly Syntax[];
+  }
+  export interface Edit {
+    from: number;
+    to: number;
+    text: string;
+  }
 
   /** Source edits and the character correspondence left by an encoding. */
   export class Change {
@@ -145,27 +154,35 @@ class BuildContext {
     readonly source: string,
     readonly from: number,
     readonly to: number,
-    readonly format: InlineFormat
+    readonly format: InlineFormat,
   ) {}
 
   read(nodes: readonly Syntax[], scope: Scope = {
-    from: 0, to: this.source.length, formats: [], context: [], frame: null,
+    from: 0,
+    to: this.source.length,
+    formats: [],
+    context: [],
+    frame: null,
   }): Tree[] {
     const result: Tree[] = [];
     let pos = scope.from;
     for (const node of nodes) {
       if (pos < node.start) result.push(...this.text(pos, node.start, scope));
       const format = inlineFormat(node);
-      if ((node instanceof DelimitedSyntax || node instanceof LinkSyntax) &&
-          (format || node instanceof LinkSyntax)) {
+      if (
+        (node instanceof DelimitedSyntax || node instanceof LinkSyntax) &&
+        (format || node instanceof LinkSyntax)
+      ) {
         const body = inlineBody(node);
         const context = node instanceof LinkSyntax
           ? [...scope.context, this.source.slice(node.start, body.from) + '\0' + this.source.slice(body.to, node.end)]
           : scope.context;
         const children = this.read(node.children, {
-          from: body.from, to: body.to,
+          from: body.from,
+          to: body.to,
           formats: format ? [...scope.formats, format] : scope.formats,
-          context, frame: format === this.format ? node : scope.frame,
+          context,
+          frame: format === this.format ? node : scope.frame,
         });
         if (format === this.format) result.push(...children);
         else result.push({ kind: 'branch', syntax: node, children });
@@ -183,19 +200,19 @@ class BuildContext {
       return [this.unit('text', node.start, node.end, node.character, 'text', scope)];
     }
     if (node instanceof BackslashEscapeSyntax) {
-      return [this.unit('text', node.start, node.end,
-        this.source.slice(node.character.start, node.character.end), 'text', scope)];
+      return [this.unit('text', node.start, node.end, this.source.slice(node.character.start, node.character.end), 'text', scope)];
     }
     if (node.type === 'text') return this.text(node.start, node.end, scope);
     let kind: UnitKind = 'literal';
     if (node instanceof SoftLineBreakSyntax || node instanceof HardLineBreakSyntax || node.type === 'lineEnding') {
       kind = 'break';
-    } else if (node instanceof PendingSyntax || node instanceof TaskMarkerSyntax ||
-               node instanceof CalloutDeclarationSyntax || node instanceof ATXClosingSequenceSyntax) {
+    } else if (
+      node instanceof PendingSyntax || node instanceof TaskMarkerSyntax ||
+      node instanceof CalloutDeclarationSyntax || node instanceof ATXClosingSequenceSyntax
+    ) {
       kind = 'syntax';
     }
-    return [this.unit(kind, node.start, node.end, this.source.slice(node.start, node.end),
-      kind === 'literal' ? node.type : kind, scope)];
+    return [this.unit(kind, node.start, node.end, this.source.slice(node.start, node.end), kind === 'literal' ? node.type : kind, scope)];
   }
 
   text(from: number, to: number, scope: Scope): Unit[] {
@@ -210,7 +227,11 @@ class BuildContext {
 
   unit(kind: UnitKind, from: number, to: number, value: string, identity: string, scope: Scope): Unit {
     return {
-      kind, from, to, value, identity,
+      kind,
+      from,
+      to,
+      value,
+      identity,
       formats: scope.formats.filter(format => format !== this.format),
       context: scope.context,
       selected: (kind === 'text' || kind === 'literal') && from >= this.from && to <= this.to,
@@ -223,11 +244,13 @@ class BuildContext {
 function flatten(tree: readonly Tree[]): Unit[] {
   return tree.flatMap(node => {
     switch (node.kind) {
-      case 'branch': return flatten(node.children);
+      case 'branch':
+        return flatten(node.children);
       case 'text':
       case 'literal':
       case 'break':
-      case 'syntax': return [node];
+      case 'syntax':
+        return [node];
       default: {
         const exhaustive: never = node;
         throw new Error(`Unknown formatting node: ${exhaustive}`);
@@ -239,11 +262,13 @@ function flatten(tree: readonly Tree[]): Unit[] {
 function copyTree(tree: readonly Tree[]): Tree[] {
   return tree.map(node => {
     switch (node.kind) {
-      case 'branch': return { ...node, children: copyTree(node.children) };
+      case 'branch':
+        return { ...node, children: copyTree(node.children) };
       case 'text':
       case 'literal':
       case 'break':
-      case 'syntax': return { ...node };
+      case 'syntax':
+        return { ...node };
       default: {
         const exhaustive: never = node;
         throw new Error(`Unknown formatting node: ${exhaustive}`);
@@ -274,7 +299,11 @@ function trimEdges(units: Unit[]): void {
 }
 
 type Spelling = 'preserve' | 'star' | 'underscore';
-interface Written { pieces: Piece[]; active: boolean; units: Unit[] }
+interface Written {
+  pieces: Piece[];
+  active: boolean;
+  units: Unit[];
+}
 const delimiters: Record<InlineFormat, string> = { bold: '**', italic: '*', strike: '~~', highlight: '==' };
 
 /** Encodes uniformly marked siblings around complete subtrees, keeping other envelopes intact. */
@@ -283,7 +312,7 @@ class WriteContext {
     readonly source: string,
     readonly format: InlineFormat,
     readonly spelling: Spelling,
-    readonly escape: boolean
+    readonly escape: boolean,
   ) {}
 
   sequence(tree: readonly Tree[]): Piece[] {
@@ -325,7 +354,8 @@ class WriteContext {
       case 'text':
       case 'literal':
       case 'break':
-      case 'syntax': return { units: [node], active: node.active, pieces: this.unit(node) };
+      case 'syntax':
+        return { units: [node], active: node.active, pieces: this.unit(node) };
       default: {
         const exhaustive: never = node;
         throw new Error(`Unknown formatting node: ${exhaustive}`);
@@ -336,11 +366,13 @@ class WriteContext {
   bare(tree: readonly Tree[]): Piece[] {
     return tree.flatMap(node => {
       switch (node.kind) {
-        case 'branch': return this.branch(node, this.bare(node.children));
+        case 'branch':
+          return this.branch(node, this.bare(node.children));
         case 'text':
         case 'literal':
         case 'break':
-        case 'syntax': return this.unit(node);
+        case 'syntax':
+          return this.unit(node);
         default: {
           const exhaustive: never = node;
           throw new Error(`Unknown formatting node: ${exhaustive}`);
@@ -360,8 +392,10 @@ class WriteContext {
     const punctuation = (code >= 33 && code <= 47) || (code >= 58 && code <= 64) ||
       (code >= 91 && code <= 96) || (code >= 123 && code <= 126);
     // Encode raw punctuation; decoded and opaque constructs retain their spelling.
-    if (this.escape && unit.kind === 'text' && (unit.selected || unit.active) &&
-        piece.text.length === 1 && unit.value === piece.text && punctuation) {
+    if (
+      this.escape && unit.kind === 'text' && (unit.selected || unit.active) &&
+      piece.text.length === 1 && unit.value === piece.text && punctuation
+    ) {
       return [{ text: '\\', origin: null }, piece];
     }
     return [piece];
@@ -381,7 +415,11 @@ function signature(units: readonly Unit[], format: InlineFormat): string {
   }));
 }
 
-interface Retained { from: number; to: number; output: number }
+interface Retained {
+  from: number;
+  to: number;
+  output: number;
+}
 
 /** Turns monotone retained pieces into edits and a character correspondence. */
 class ChangeContext {
@@ -418,8 +456,10 @@ class ChangeContext {
     let prefix = 0;
     let suffix = 0;
     while (prefix < original.length && prefix < text.length && original[prefix] === text[prefix]) prefix++;
-    while (suffix < original.length - prefix && suffix < text.length - prefix &&
-           original[original.length - suffix - 1] === text[text.length - suffix - 1]) suffix++;
+    while (
+      suffix < original.length - prefix && suffix < text.length - prefix &&
+      original[original.length - suffix - 1] === text[text.length - suffix - 1]
+    ) suffix++;
     // Regenerated framing retains position identity wherever its edges are unchanged.
     if (prefix) this.retained.push({ from, to: from + prefix, output: at });
     if (prefix + suffix < original.length || prefix + suffix < text.length) {

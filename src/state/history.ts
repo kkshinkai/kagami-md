@@ -6,7 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { closeHistory, history, isHistoryTransaction, redoDepth, undoDepth } from 'prosemirror-history';
-import { PluginKey, type EditorState, type Plugin, type Transaction } from 'prosemirror-state';
+import { type EditorState, type Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 
 const boundary = new PluginKey('command-history-boundary');
 

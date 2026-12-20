@@ -5,19 +5,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  BulletListSyntax, OrderedListSyntax, Parser,
-  type BlockSyntax, type DocumentSyntax, type FrontMatterSyntax,
-  type ReferenceLabels, type VirtualFile,
-} from '../syntax/index.js';
 import type { Node, Schema } from 'prosemirror-model';
-import { Plugin, PluginKey, type EditorState, type EditorStateConfig, type Transaction } from 'prosemirror-state';
-import { Mapping, type Step } from 'prosemirror-transform';
-import { parseBlock, parseFrontMatter, parseNode } from '../parse/parse.js';
+import { type EditorState, type EditorStateConfig, Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import { readBody } from '../parse/edges.js';
-import { Closing } from '../unparse/unparsed.js';
-import type { unparse } from '../unparse/unparse.js';
+import { parseBlock, parseFrontMatter, parseNode } from '../parse/parse.js';
+import { transactionChangedRanges } from '../state/changes.js';
+import { type BlockSyntax, BulletListSyntax, type DocumentSyntax, type FrontMatterSyntax, OrderedListSyntax, Parser, type ReferenceLabels, type VirtualFile } from '../syntax/index.js';
 import { schema } from '../types/schema.js';
+import type { unparse } from '../unparse/unparse.js';
+import { Closing } from '../unparse/unparsed.js';
 import type { EditorLoc, SourceLoc } from './location.js';
 import { SourceMap } from './map.js';
 import { RetainedBlock, RetainedDoc, RetainedList } from './retained.js';
@@ -55,8 +51,7 @@ export class Source {
   ) {}
 
   /** The source of a document that has no file, written once. */
-  static write(doc: Node, properties: FileProperties, options: unparse.Options,
-    parser: Parser = defaultParser): Source {
+  static write(doc: Node, properties: FileProperties, options: unparse.Options, parser: Parser = defaultParser): Source {
     return new Source(doc, properties, options, sweepDocument(doc, properties, options).tree, parser);
   }
 
@@ -74,17 +69,11 @@ export class Source {
       : this;
   }
 
-  /** Sweep the edit's transactions together ([the sweep](private-docs/design/propagation.md)). */
+  /** Sweep the edit's transactions together (private-docs/design/propagation.md#the-sweep). */
   settle(): Source {
     if (this.settled) return this;
-    const mapping = new Mapping();
-    const steps: Step[] = [];
-    for (const tr of this.edits) {
-      mapping.appendMapping(tr.mapping);
-      steps.push(...tr.steps);
-    }
     const doc = this.edits[this.edits.length - 1]!.doc;
-    const swept = sweep(this, doc, steps, mapping);
+    const swept = sweep(this, doc, transactionChangedRanges(this.edits));
     return new Source(doc, this.properties, this.options, swept.tree, this.parser, swept.textChanged ? {} : this.revision, []);
   }
 
@@ -97,13 +86,13 @@ export class Source {
     return this.tree.text();
   }
 
-  /** Expensive, and for the outside only (private-docs/concepts/near-red-green.md). */
+  /** Expensive, and for the outside only (private-docs/design/near-red-green.md). */
   sourceToEditor(location: SourceLoc, assoc: -1 | 1 = 1): EditorLoc {
     this.checkSettled();
     return new SourceMap(this.tree, this.options, this.parser).sourceToEditor(location, assoc);
   }
 
-  /** Expensive, and for the outside only (private-docs/concepts/near-red-green.md). */
+  /** Expensive, and for the outside only (private-docs/design/near-red-green.md). */
   editorToSource(location: EditorLoc, assoc: -1 | 1 = 1): SourceLoc {
     this.checkSettled();
     return new SourceMap(this.tree, this.options, this.parser).editorToSource(location, assoc);
@@ -118,7 +107,9 @@ const sourceKey = new PluginKey<Source>('source');
 
 export namespace Source {
   /** The original file accompanies its parsed document through native state initialization. */
-  export interface Config extends EditorStateConfig { readonly source: Source; }
+  export interface Config extends EditorStateConfig {
+    readonly source: Source;
+  }
 
   /** Install the source as a field updated by native transactions. */
   export function plugin(): Plugin<Source> {
@@ -156,18 +147,22 @@ export namespace Source {
 }
 
 /** Read a file once, constructing its editor nodes and retained units together. */
-export function read(markdown: string, options: unparse.Options,
-  parser: Parser = defaultParser): InitializedDocument {
+export function read(markdown: string, options: unparse.Options, parser: Parser = defaultParser): InitializedDocument {
   const file = parser.parseFile(markdown);
-  return readSyntax(file.document, file.text, schema, Object.freeze({
-    endsWithLineEnding: file.endsWithLineEnding,
-  }), options, parser);
+  return readSyntax(
+    file.document,
+    file.text,
+    schema,
+    Object.freeze({
+      endsWithLineEnding: file.endsWithLineEnding,
+    }),
+    options,
+    parser,
+  );
 }
 
 /** Construct source and editor content from an existing file reading. */
-export function readSyntax(document: DocumentSyntax, text: string, schema: Schema,
-  properties: FileProperties, options: unparse.Options,
-  parser: Parser = defaultParser): InitializedDocument {
+export function readSyntax(document: DocumentSyntax, text: string, schema: Schema, properties: FileProperties, options: unparse.Options, parser: Parser = defaultParser): InitializedDocument {
   return new ReadContext(text, schema, parser).document(document, properties, options);
 }
 
@@ -196,8 +191,10 @@ class ReadContext {
     for (let element = 0; element < readings.length; element++) {
       const block = readings[element]!;
       const node = children[element]!;
-      units.push(block instanceof BulletListSyntax || block instanceof OrderedListSyntax
-        ? this.list(block, node) : this.block(block, node));
+      units.push(
+        block instanceof BulletListSyntax || block instanceof OrderedListSyntax
+          ? this.list(block, node) : this.block(block, node),
+      );
     }
     const from = syntax.firstChild?.start ?? syntax.end - syntax.trailing;
     const to = syntax.lastChild?.end ?? from;
@@ -213,16 +210,13 @@ class ReadContext {
     for (let item = 0; item < syntax.children.length; item++) {
       const reading = syntax.children[item]!;
       const body = readBody(reading, this.text, syntax.spelling.pattern);
-      items.push(new RetainedBlock(node.child(item), this.text.slice(reading.start, reading.bodyStart), body.body,
-        this.text.slice(reading.bodyEnd, reading.end), body.opening, body.closing));
+      items.push(new RetainedBlock(node.child(item), this.text.slice(reading.start, reading.bodyStart), body.body, this.text.slice(reading.bodyEnd, reading.end), body.opening, body.closing));
     }
-    return new RetainedList(node, this.text.slice(syntax.start, from), Sequence.of(items),
-      this.text.slice(to, syntax.end));
+    return new RetainedList(node, this.text.slice(syntax.start, from), Sequence.of(items), this.text.slice(to, syntax.end));
   }
 
   block(syntax: BlockSyntax | FrontMatterSyntax | null, node: Node): RetainedBlock {
     const body = syntax ? readBody(syntax, this.text) : { body: '', opening: null, closing: Closing.none };
-    return new RetainedBlock(node, syntax ? this.text.slice(syntax.start, syntax.bodyStart) : '', body.body,
-      syntax ? this.text.slice(syntax.bodyEnd, syntax.end) : '', body.opening, body.closing);
+    return new RetainedBlock(node, syntax ? this.text.slice(syntax.start, syntax.bodyStart) : '', body.body, syntax ? this.text.slice(syntax.bodyEnd, syntax.end) : '', body.opening, body.closing);
   }
 }

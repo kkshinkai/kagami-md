@@ -5,12 +5,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Source } from '../source/index.js';
-import { BindingState } from '../state/bindings.js';
-import { correction } from '../state/correction.js';
-import { historyPlugin } from '../state/history.js';
-import { parserPlugin } from '../state/parser.js';
-import { trailingWhitespace } from '../state/trailingwhitespace.js';
 import { blockPreview } from '../schema/blockpreview.js';
 import { callout, calloutTriggerSource } from '../schema/callout.js';
 import { codeBlock } from '../schema/code.js';
@@ -26,6 +20,13 @@ import { mark } from '../schema/mark.js';
 import { math } from '../schema/math.js';
 import { tag, tagTriggerSource } from '../schema/tag.js';
 import { wikilinkTriggerSource } from '../schema/wikilink.js';
+import { Source } from '../source/index.js';
+import { BindingState } from '../state/bindings.js';
+import { correction } from '../state/correction.js';
+import { historyPlugin } from '../state/history.js';
+import { parserPlugin } from '../state/parser.js';
+import type { KagamiState } from '../state/state.js';
+import { trailingWhitespace } from '../state/trailingwhitespace.js';
 import { tables } from '../table/table.js';
 import { tablePaste } from '../table/tablepaste.js';
 import { blockDrag } from './blockdrag.js';
@@ -34,8 +35,7 @@ import { clipboard } from './clipboard.js';
 import { drawSelection } from './drawselection.js';
 import { input } from './input.js';
 import { layout } from './layout.js';
-import type { KagamiState } from '../state/state.js';
-import { PluginDesc, PluginRank, type CompiledPlugins } from './plugin.js';
+import { type CompiledPlugins, PluginDesc, PluginRank } from './plugin.js';
 import { reveal } from './reveal.js';
 import type { TriggerPrompt, TriggerSource } from './trigger.js';
 

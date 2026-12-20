@@ -5,11 +5,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { DOMNode } from './dom.js';
 import { Plugin, type PluginView } from 'prosemirror-state';
+import type { DOMNode } from './dom.js';
 
 /** Editable root whose view owns the shared layout observer. */
-interface LayoutRoot extends HTMLElement { layoutView?: LayoutView; }
+interface LayoutRoot extends HTMLElement {
+  layoutView?: LayoutView;
+}
 
 /** Install the observer owner before plugins that subscribe to layout changes. */
 export function layout(): Plugin {

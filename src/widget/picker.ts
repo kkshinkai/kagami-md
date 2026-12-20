@@ -100,8 +100,7 @@ export class Picker extends AbstractDisposable implements Popup.IContent {
     const { current, allowCustom, customLabelPrefix = 'Use' } = this._options;
     const query = this._input.value.trim();
     const wanted = query.toLowerCase();
-    const matches = this._items.filter(item =>
-      item.label.toLowerCase().includes(wanted) || item.value.toLowerCase().includes(wanted));
+    const matches = this._items.filter(item => item.label.toLowerCase().includes(wanted) || item.value.toLowerCase().includes(wanted));
     const named = matches.some(item => item.label.toLowerCase() === wanted || item.value.toLowerCase() === wanted);
     if (allowCustom && query && !named) {
       matches.push({ value: query, label: `${customLabelPrefix} “${query}”`, id: `${this._list.element.id}-custom` });

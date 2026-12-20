@@ -5,11 +5,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { DOMNode } from './dom.js';
 import type { Node } from 'prosemirror-model';
-import { NodeSelection, TextSelection, type PluginView } from 'prosemirror-state';
+import { NodeSelection, type PluginView, TextSelection } from 'prosemirror-state';
 import { tableEditingKey } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
+import type { DOMNode } from './dom.js';
 
 /** The complete source represented by a noneditable preview, and its click entry point. */
 interface RenderedSourceRange {
@@ -23,12 +23,18 @@ interface Registration {
   readonly selectionDrag: boolean;
 }
 
-interface SourceDOM extends Element { renderedSource?: Registration; }
-interface SourceRoot extends HTMLElement { sourceSelection?: SourceSelection; }
+interface SourceDOM extends Element {
+  renderedSource?: Registration;
+}
+interface SourceRoot extends HTMLElement {
+  sourceSelection?: SourceSelection;
+}
 
 /** Passive previews supply endpoints; selectionDrag previews also own their presses. */
 export function registerRenderedSource(
-  element: Element, read: () => RenderedSourceRange | undefined, selectionDrag = false,
+  element: Element,
+  read: () => RenderedSourceRange | undefined,
+  selectionDrag = false,
 ): void {
   (element as SourceDOM).renderedSource = { read, selectionDrag };
 }
@@ -124,8 +130,10 @@ class SourceSelection implements PluginView {
       return false;
     const registration = sourceAt(view, event.target);
     const range = registration?.read();
-    if (!registration?.selectionDrag || !range || range.entry === undefined ||
-        range.from < 0 || range.to > view.state.doc.content.size || range.from >= range.to) return false;
+    if (
+      !registration?.selectionDrag || !range || range.entry === undefined ||
+      range.from < 0 || range.to > view.state.doc.content.size || range.from >= range.to
+    ) return false;
     event.preventDefault();
     this.press = { doc: view.state.doc, range, x: event.clientX, y: event.clientY, dragging: false };
     return true;

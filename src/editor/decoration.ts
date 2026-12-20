@@ -40,16 +40,16 @@ export function updateBlockDecorations(
   onRemove?: (block: Node) => void,
 ): DecorationSet {
   if (!tr.docChanged && !refresh.length) return value;
-  const changed = tr.docChanged ? changedRanges(tr.steps, tr.mapping) : [];
-  const previous = value.map(tr.mapping, tr.doc);
+  const { ranges, mapping } = changedRanges(tr.steps, tr.mapping);
+  const previous = value.map(mapping, tr.doc);
   const drawn = new Map<number, Node>();
-  for (const change of changed) blocksBetween(tr.doc, change.start, change.end, drawn);
+  for (const change of ranges) blocksBetween(tr.doc, change.start, change.end, drawn);
   // A requested range also reaches the block that starts where it ends.
   for (const range of refresh) blocksBetween(tr.doc, range.from, Math.min(range.to + 1, tr.doc.content.size), drawn);
   if (onRemove) {
     const after = new Set(drawn.values());
     const before = new Map<number, Node>();
-    for (const change of changed) blocksBetween(tr.before, change.from, change.to, before);
+    for (const change of ranges) blocksBetween(tr.before, change.from, change.to, before);
     for (const block of before.values()) if (!after.has(block)) onRemove(block);
   }
   const removed: Decoration[] = [];

@@ -5,9 +5,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Fragment, Slice, type Node, type ResolvedPos } from 'prosemirror-model';
+import { Fragment, type Node, type ResolvedPos, Slice } from 'prosemirror-model';
 import { schema } from '../types/schema.js';
-import { unparseSlice, type unparse } from './unparse.js';
+import { type unparse, unparseSlice } from './unparse.js';
 
 /** Write a cell selection as a standalone table. Deeper open slices belong to the
  * ordinary text serializer; the first selected row supplies the required GFM header. */

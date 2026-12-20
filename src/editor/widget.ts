@@ -5,12 +5,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { IDisposable } from '@llvkagami/lifecycle';
 import { Plugin, type PluginView } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
-import type { IDisposable } from '@llvkagami/lifecycle';
 import { compositionState } from '../state/input.js';
 import type { KagamiMD } from './editor.js';
-import { observeLayout, type LayoutSubscription } from './layout.js';
+import { type LayoutSubscription, observeLayout } from './layout.js';
 
 let nextControlId = 0;
 
@@ -23,7 +23,7 @@ export interface WidgetControl {
   /** Current document position, or undefined once the control loses its block. */
   pos(): number | undefined;
   /** The table axis and index currently owned by this handle, when applicable. */
-  tableAxis?: () => { readonly axis: 'row' | 'column'; readonly index: number } | undefined;
+  tableAxis?: () => { readonly axis: 'row' | 'column'; readonly index: number; } | undefined;
   /** Reflect expansion on the button. A collapsed button has no widget ARIA attributes. */
   setExpanded(expanded: boolean, controlsId?: string): void;
 }
@@ -65,8 +65,10 @@ export function syncControlExpanded(button: Element, expanded: boolean, controls
 /** Copy a viewport rectangle into frozen JSON. Non-finite coordinates or negative extents raise RangeError. */
 export function toRect(box: KagamiMD.Rect): KagamiMD.Rect {
   const { x, y, width, height } = box;
-  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || width < 0 ||
-      !Number.isFinite(height) || height < 0) {
+  if (
+    !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || width < 0 ||
+    !Number.isFinite(height) || height < 0
+  ) {
     throw new RangeError('Expected finite viewport coordinates and nonnegative dimensions');
   }
   return Object.freeze({ x, y, width, height });
@@ -147,7 +149,7 @@ export class WidgetController {
   }
 
   /** Resolve a live table handle's own axis and index together with its table position. */
-  resolveTableControl(controlId: number): { readonly pos: number; readonly axis: 'row' | 'column'; readonly index: number } | undefined {
+  resolveTableControl(controlId: number): { readonly pos: number; readonly axis: 'row' | 'column'; readonly index: number; } | undefined {
     const owned = this.ownedControl(controlId);
     if (!owned) return undefined;
     const axis = owned.control.tableAxis?.();
@@ -209,8 +211,10 @@ export class WidgetController {
       }
       case 'trigger':
         if (this.activeWidget?.type !== 'trigger' || this.activeWidget.triggerId !== state.triggerId) this.clearWidget();
-        if (this.destroyed || !Number.isSafeInteger(state.triggerId) || state.triggerId <= 0 ||
-            !this.editor.triggers.isTriggerLive(state.triggerId)) {
+        if (
+          this.destroyed || !Number.isSafeInteger(state.triggerId) || state.triggerId <= 0 ||
+          !this.editor.triggers.isTriggerLive(state.triggerId)
+        ) {
           this.clearWidget();
           return;
         }

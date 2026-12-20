@@ -20,8 +20,7 @@ export interface Closing {
 
 export namespace Closing {
   /** The leaf whose continuation may absorb a following line. */
-  export type Leaf = 'none' | 'paragraph' | 'definition' | 'definitionComplete' | 'table' | 'indentedCode' | 'fence'
-    | 'html';
+  export type Leaf = 'none' | 'paragraph' | 'definition' | 'definitionComplete' | 'table' | 'indentedCode' | 'fence' | 'html';
 
   /** A block whose syntax cannot consume a following line. */
   export const none: Closing = { leaf: 'none', continuation: null, openList: null, openQuote: false };
@@ -31,13 +30,16 @@ export namespace Closing {
     switch (leaf) {
       case 'paragraph':
       case 'definition':
-      case 'definitionComplete': return leaf;
+      case 'definitionComplete':
+        return leaf;
       case 'none':
       case 'table':
       case 'indentedCode':
       case 'fence':
-      case 'html': return 'none';
-      default: return leaf satisfies never;
+      case 'html':
+        return 'none';
+      default:
+        return leaf satisfies never;
     }
   }
 }
@@ -53,8 +55,7 @@ export interface Opening {
 
 export namespace Opening {
   /** A grammar opening exposed to the preceding block. */
-  export type Kind = 'text' | 'linkTitle' | 'atxHeading' | 'fence' | 'thematicBreak' | 'blockQuote' | 'listItem' |
-    'html' | 'definition' | 'footnoteDefinition' | 'indentedCode' | 'table';
+  export type Kind = 'text' | 'linkTitle' | 'atxHeading' | 'fence' | 'thematicBreak' | 'blockQuote' | 'listItem' | 'html' | 'definition' | 'footnoteDefinition' | 'indentedCode' | 'table';
 
   /** A line that opens front matter at the start of a file and closes it later. */
   export type FrontMatterFence = '---' | '+++';

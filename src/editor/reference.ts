@@ -5,10 +5,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { Mark, MarkType, Node } from 'prosemirror-model';
-import { Plugin, TextSelection, type PluginView } from 'prosemirror-state';
-import type { EditorView } from 'prosemirror-view';
 import { Emitter, type Event } from '@llvkagami/event';
+import type { Mark, MarkType, Node } from 'prosemirror-model';
+import { Plugin, type PluginView, TextSelection } from 'prosemirror-state';
+import type { EditorView } from 'prosemirror-view';
 import { compositionState } from '../state/input.js';
 import { normalizationKey, normalizeTextSelection } from '../state/normalization.js';
 import { schema } from '../types/schema.js';
@@ -29,7 +29,7 @@ const REFERENCE_SELECTOR = [
 ].join(', ');
 
 type Target =
-  | { readonly type: 'link'; readonly from: number; readonly to: number; readonly destination: string }
+  | { readonly type: 'link'; readonly from: number; readonly to: number; readonly destination: string; }
   | {
     readonly type: 'wikilink';
     readonly from: number;
@@ -37,7 +37,7 @@ type Target =
     readonly destination: string;
     readonly alias: string | null;
   }
-  | { readonly type: 'tag'; readonly from: number; readonly to: number; readonly tag: string };
+  | { readonly type: 'tag'; readonly from: number; readonly to: number; readonly tag: string; };
 
 type TargetType = Target['type'];
 
@@ -378,8 +378,10 @@ function finishDragSelection(view: EditorView): void {
   const gestureSelection = normalizationKey.getState(state)?.gestureSelection ?? null;
   finishPointerSelection(view, false);
   const after = view.state;
-  if (!view.composing && !compositionState(after)?.isComposing &&
-      after.selection instanceof TextSelection && !after.selection.empty) {
+  if (
+    !view.composing && !compositionState(after)?.isComposing &&
+    after.selection instanceof TextSelection && !after.selection.empty
+  ) {
     const normalized = normalizeTextSelection(after.selection, gestureSelection);
     if (normalized) {
       view.dispatch(after.tr.setSelection(normalized).setMeta('addToHistory', false));
@@ -447,7 +449,7 @@ function findOccurrenceExtent(
   blockStart: number,
   markType: MarkType,
   occurrence: number,
-): { readonly from: number; readonly to: number } | null {
+): { readonly from: number; readonly to: number; } | null {
   let from = -1;
   let to = -1;
   textblock.forEach((child, offset) => {

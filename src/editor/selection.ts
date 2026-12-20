@@ -5,12 +5,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Plugin, TextSelection, type Selection } from 'prosemirror-state';
+import { Plugin, type Selection, TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { compositionState } from '../state/input.js';
-import { normalization, normalizationKey, normalizeTextSelection, type NormalizationChange } from '../state/normalization.js';
+import { normalization, type NormalizationChange, normalizationKey, normalizeTextSelection } from '../state/normalization.js';
+import { type DOMNode, getSelection } from './dom.js';
 import { sourceEditingSelection } from './reveal.js';
-import { getSelection, type DOMNode } from './dom.js';
 
 /** Retain the source presentation during a native or model-owned selection gesture. */
 export function selection(): Plugin {
@@ -21,8 +21,7 @@ export function selection(): Plugin {
       // PM deliberately defers DOM selection synchronization during a native text drag.
       // Once a structured selection takes over, its decorations alone describe the selected
       // content. Publish that ownership synchronously, independently of the delayed DOM range.
-      attributes: (state): Record<string, string> =>
-        normalizationKey.getState(state)?.modelOwned ? { 'data-pointer-selection': 'model' } : {},
+      attributes: (state): Record<string, string> => normalizationKey.getState(state)?.modelOwned ? { 'data-pointer-selection': 'model' } : {},
       handleDOMEvents: {
         pointerdown: (_view, event) => pointer.down(event),
         mousedown: (_view, event) => pointer.mouseDown(event),
@@ -38,29 +37,46 @@ export function selection(): Plugin {
 /** Retain the source presentation for a model-owned selection gesture. */
 export function beginOwnedPointerSelection(view: EditorView, origin: Selection): void {
   const pointer = normalizationKey.getState(view.state);
-  view.dispatch(view.state.tr.setMeta(normalizationKey, {
-    isPointerActive: true,
-    isPointerSelecting: true,
-    modelOwned: true,
-    presentationId: (pointer?.presentationId ?? 0) + 1,
-    gestureSelection: origin instanceof TextSelection ? sourceEditingSelection(view.state) : origin,
-  } satisfies NormalizationChange).setMeta('addToHistory', false));
+  view.dispatch(
+    view.state.tr.setMeta(
+      normalizationKey,
+      {
+        isPointerActive: true,
+        isPointerSelecting: true,
+        modelOwned: true,
+        presentationId: (pointer?.presentationId ?? 0) + 1,
+        gestureSelection: origin instanceof TextSelection ? sourceEditingSelection(view.state) : origin,
+      } satisfies NormalizationChange,
+    ).setMeta('addToHistory', false),
+  );
 }
 
 export function endOwnedPointerSelection(view: EditorView): void {
-  view.dispatch(view.state.tr.setMeta(normalizationKey, {
-    isPointerActive: false, isPointerSelecting: false,
-  } satisfies NormalizationChange).setMeta('addToHistory', false));
+  view.dispatch(
+    view.state.tr.setMeta(
+      normalizationKey,
+      {
+        isPointerActive: false,
+        isPointerSelecting: false,
+      } satisfies NormalizationChange,
+    ).setMeta('addToHistory', false),
+  );
 }
 
 /** The releasing gesture owns the interpretation of its final selection. */
 export function finishPointerSelection(view: EditorView, normalize: boolean): void {
   const state = view.state;
-  const tr = state.tr.setMeta(normalizationKey, {
-    isPointerActive: false, isPointerSelecting: false,
-  } satisfies NormalizationChange).setMeta('addToHistory', false);
-  if (normalize && !view.composing && !compositionState(state)?.isComposing &&
-      tr.selection instanceof TextSelection && !tr.selection.empty) {
+  const tr = state.tr.setMeta(
+    normalizationKey,
+    {
+      isPointerActive: false,
+      isPointerSelecting: false,
+    } satisfies NormalizationChange,
+  ).setMeta('addToHistory', false);
+  if (
+    normalize && !view.composing && !compositionState(state)?.isComposing &&
+    tr.selection instanceof TextSelection && !tr.selection.empty
+  ) {
     const normalized = normalizeTextSelection(tr.selection, normalizationKey.getState(state)?.gestureSelection ?? null);
     if (normalized) tr.setSelection(normalized);
   }
@@ -143,8 +159,7 @@ class PointerSelection {
 
   begin(event: MouseEvent, pointer: PointerEvent | null): PointerSession {
     this.clearNativeDrag();
-    this.presentationId = Math.max(this.presentationId,
-      normalizationKey.getState(this.view.state)?.presentationId ?? 0) + 1;
+    this.presentationId = Math.max(this.presentationId, normalizationKey.getState(this.view.state)?.presentationId ?? 0) + 1;
     const session: PointerSession = {
       dragStarted: false,
       pointerId: pointer?.pointerId ?? null,
@@ -176,8 +191,10 @@ class PointerSelection {
 
   move(event: PointerEvent): false {
     const session = this.session;
-    if (session &&
-        (session.pointerId === null || event.pointerId === undefined || session.pointerId === event.pointerId)) {
+    if (
+      session &&
+      (session.pointerId === null || event.pointerId === undefined || session.pointerId === event.pointerId)
+    ) {
       this.dragSelection(event);
     }
     return false;
@@ -254,11 +271,15 @@ class PointerSelection {
 
   repaintCaret(): void {
     const view = this.view;
-    if (!(view.state.selection instanceof TextSelection) || !view.state.selection.empty ||
-        !view.hasFocus() || view.composing || compositionState(view.state)?.isComposing) return;
+    if (
+      !(view.state.selection instanceof TextSelection) || !view.state.selection.empty ||
+      !view.hasFocus() || view.composing || compositionState(view.state)?.isComposing
+    ) return;
     const native = getSelection(view.root);
-    if (!native?.isCollapsed || !native.anchorNode || !isEditableSourcePoint(view, native.anchorNode) ||
-        view.posAtDOM(native.anchorNode, native.anchorOffset, 1) !== view.state.selection.head) return;
+    if (
+      !native?.isCollapsed || !native.anchorNode || !isEditableSourcePoint(view, native.anchorNode) ||
+      view.posAtDOM(native.anchorNode, native.anchorOffset, 1) !== view.state.selection.head
+    ) return;
     // Source expansion changes the caret's geometry. Unlike collapse() to the same
     // endpoint, setBaseAndExtent() updates WebKit's painted caret after this reflow.
     native.setBaseAndExtent(native.anchorNode, native.anchorOffset, native.anchorNode, native.anchorOffset);
@@ -266,8 +287,10 @@ class PointerSelection {
 
   dragStart = (event: DragEvent): void => {
     const session = this.session;
-    if (!session || event.defaultPrevented || !event.dataTransfer ||
-        !(event.target instanceof this.window.Node) || !this.view.dom.contains(event.target)) return;
+    if (
+      !session || event.defaultPrevented || !event.dataTransfer ||
+      !(event.target instanceof this.window.Node) || !this.view.dom.contains(event.target)
+    ) return;
     // Window bubble follows PM's dragstart serialization and selection ownership. Keep
     // the same frozen geometry until the browser's drop hit test and PM's edit finish.
     this.clearNativeDrag();
@@ -332,8 +355,7 @@ class PointerSelection {
 /** Whether a DOM point belongs to editable source that agrees with the current document. */
 export function isEditableSourcePoint(view: EditorView, node: DOMNode): boolean {
   if (!view.dom.contains(node)) return false;
-  for (let element = node.nodeType === 1 ? node as Element : node.parentElement;
-    element && element !== view.dom; element = element.parentElement) {
+  for (let element = node.nodeType === 1 ? node as Element : node.parentElement; element && element !== view.dom; element = element.parentElement) {
     if (element.getAttribute('contenteditable') === 'false') return false;
   }
   if (node.nodeType !== 3) return true;

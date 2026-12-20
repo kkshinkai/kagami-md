@@ -10,8 +10,7 @@ import type { Bindings, FrontMatterSpelling, Parser, Transduction } from '../syn
 import { pendingMarks } from '../types/schema.js';
 
 /** Read a field in its grammatical context. */
-export function readField(position: ResolvedPos, parser: Parser,
-  bindings: Bindings, settle = false): Transduction {
+export function readField(position: ResolvedPos, parser: Parser, bindings: Bindings, settle = false): Transduction {
   const parent = position.depth > 1 ? position.node(-1) : null;
   const options = fieldOptions(position.parent, parent, position.index(-1));
   return parser.transduce(fieldSource(position.parent), { ...options, bindings, settle });
@@ -32,26 +31,28 @@ export function frontMatterSource(node: Node): string {
 /** The field reader and the two contexts where its opening can consume a marker. */
 export function fieldOptions(node: Node, parent: Node | null, index: number): Parser.TransduceOptions {
   const types = node.type.schema.nodes;
-  if (node.type === types.paragraph) return {
-    phrasing: 'paragraph',
-    firstInListItem: index === 0 && parent?.type === types.listItem && parent.attrs.checked === null,
-    firstInBlockQuote: index === 0 && parent?.type === types.blockQuote,
-  };
+  if (node.type === types.paragraph)
+    return {
+      phrasing: 'paragraph',
+      firstInListItem: index === 0 && parent?.type === types.listItem && parent.attrs.checked === null,
+      firstInBlockQuote: index === 0 && parent?.type === types.blockQuote,
+    };
   if (node.type === types.heading) return { phrasing: node.attrs.form === 'atx' ? 'atxHeading' : 'setextHeading' };
   if (node.type === types.tableParagraph) return { phrasing: 'tableCell' };
   if (node.type === types.calloutTitle) return { phrasing: 'calloutTitle' };
   if (node.type === types.linkLabel) return { phrasing: 'linkLabel' };
-  if (node.type === types.linkDestination) return {
-    phrasing: 'linkDestination',
-    canOpenTitle: !node.attrs.spelling?.inAngleBrackets && parent?.childCount === 2,
-  };
+  if (node.type === types.linkDestination)
+    return {
+      phrasing: 'linkDestination',
+      canOpenTitle: !node.attrs.spelling?.inAngleBrackets && parent?.childCount === 2,
+    };
   if (node.type === types.linkTitle) return { phrasing: 'linkTitle' };
   if (node.type === types.footnoteLabel) return { phrasing: 'footnoteLabel' };
   throw new RangeError(`Not a phrasing: ${node.type.name}`);
 }
 
 /** Split a bare link destination into its destination body and any active trailing spaces or tabs. */
-export function splitDestinationSpace(node: Node): { body: string; trailing: string } {
+export function splitDestinationSpace(node: Node): { body: string; trailing: string; } {
   const text = fieldSource(node);
   if (node.type !== node.type.schema.nodes.linkDestination || node.attrs.spelling?.inAngleBrackets) {
     return { body: text, trailing: '' };
@@ -71,8 +72,10 @@ export function hasPending(node: Node): boolean {
 /** An imported lazy line remains a paragraph until its writing unit is repaired. */
 export function lazyField(position: ResolvedPos, parser: Parser, bindings: Bindings): boolean {
   const node = position.parent;
-  if (node.type !== node.type.schema.nodes.paragraph || position.depth < 2 ||
-      !fieldSource(node).includes('\n') || hasPending(node)) return false;
+  if (
+    node.type !== node.type.schema.nodes.paragraph || position.depth < 2 ||
+    !fieldSource(node).includes('\n') || hasPending(node)
+  ) return false;
   const result = readField(position, parser, bindings);
   return result.kind === 'pending' &&
     (result.pending.type === 'pendingSetextUnderline' || result.pending.type === 'pendingTable');

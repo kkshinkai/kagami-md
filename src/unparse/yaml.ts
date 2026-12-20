@@ -6,9 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
+import { Document, isScalar, type Node as YAMLNode, Pair, parseDocument, Scalar, type ScalarTag, YAMLMap, YAMLSeq } from 'yaml';
 import type { YAMLPairSpelling } from '../syntax/index.js';
-import { Document, Pair, Scalar, YAMLMap, YAMLSeq, isScalar, parseDocument,
-  type Node as YAMLNode, type ScalarTag } from 'yaml';
 import { schema } from '../types/schema.js';
 import { SpelledPair } from './yamlpair.js';
 

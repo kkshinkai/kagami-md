@@ -5,10 +5,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  PluginKey, TextSelection, type EditorState, type Selection, type StateField,
-  type Transaction
-} from 'prosemirror-state';
+import { type EditorState, PluginKey, type Selection, type StateField, TextSelection, type Transaction } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 
 /** Native input ownership, consumed by document corrections and the attached view. */
@@ -20,8 +17,8 @@ export interface CompositionState {
 }
 
 export type CompositionChange =
-  | { readonly action: 'start'; readonly activeTextblockPos: number | null }
-  | { readonly action: 'end' };
+  | { readonly action: 'start'; readonly activeTextblockPos: number | null; }
+  | { readonly action: 'end'; };
 
 /** The view's ordered focus lifetime, consumed by settlement and presentation. */
 export interface FocusState {
@@ -45,7 +42,8 @@ export const compositionField: StateField<CompositionState> = {
     let id = previous.id;
     if (change) {
       switch (change.action) {
-        case 'end': return idle;
+        case 'end':
+          return idle;
         case 'start':
           position = change.activeTextblockPos;
           inputHistory = null;

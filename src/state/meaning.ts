@@ -29,8 +29,7 @@ export function meaning(node: Node): Attrs {
     case types.htmlBlock:
       return { startCondition: attrs.startCondition };
     case types.htmlTagBlock:
-      return { tag: attrs.tag, destination: attrs.destination, title: attrs.title,
-        alt: attrs.alt, width: attrs.width, height: attrs.height };
+      return { tag: attrs.tag, destination: attrs.destination, title: attrs.title, alt: attrs.alt, width: attrs.width, height: attrs.height };
     case types.table:
       return { alignments: attrs.alignments };
     case types.yamlScalar:

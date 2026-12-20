@@ -24,8 +24,7 @@ export interface BoundaryParent {
 }
 
 /** The blank counts at which the next body opens outside the preceding block. */
-export function boundaryRange(preceding: Closing | null, opening: Opening | null,
-  parent: BoundaryParent | null = null): BlankRange | null {
+export function boundaryRange(preceding: Closing | null, opening: Opening | null, parent: BoundaryParent | null = null): BlankRange | null {
   const max = parent && !parent.loose ? 0 : Infinity;
   if (!preceding || !opening) return { min: 0, max };
   // An indented continuation remains in its container across blank lines.
@@ -45,19 +44,26 @@ function requiredBlanks(preceding: Closing, opening: Opening): number | null {
     return Number(Closing.paragraph(preceding.leaf) !== 'none' && !opensFlow(opening));
   }
   switch (preceding.leaf) {
-    case 'none': return 0;
-    case 'paragraph': return Number(!opening.interruptsParagraph);
+    case 'none':
+      return 0;
+    case 'paragraph':
+      return Number(!opening.interruptsParagraph);
     case 'definition':
     case 'definitionComplete':
-      return Number(!opening.interruptsParagraph && opening.kind !== 'text' &&
-        opening.kind !== 'definition' && opening.kind !== 'table' && opening.kind !== 'thematicBreak' &&
-        !(preceding.leaf === 'definitionComplete' && opening.kind === 'linkTitle'));
+      return Number(
+        !opening.interruptsParagraph && opening.kind !== 'text' &&
+          opening.kind !== 'definition' && opening.kind !== 'table' && opening.kind !== 'thematicBreak' &&
+          !(preceding.leaf === 'definitionComplete' && opening.kind === 'linkTitle'),
+      );
     case 'table':
       // Indented code ends a GFM table even though it cannot interrupt a paragraph.
       return Number(opening.kind !== 'indentedCode' && (!opensFlow(opening) || opening.kind === 'table'));
-    case 'indentedCode': return opening.kind === 'indentedCode' ? null : 0;
-    case 'fence': return null;
-    case 'html': return 1;
+    case 'indentedCode':
+      return opening.kind === 'indentedCode' ? null : 0;
+    case 'fence':
+      return null;
+    case 'html':
+      return 1;
     default: {
       const exhaustive: never = preceding.leaf;
       return exhaustive;
@@ -67,13 +73,14 @@ function requiredBlanks(preceding: Closing, opening: Opening): number | null {
 
 /** Type-7 HTML cannot interrupt lazy paragraph content (CommonMark 4.6 and 5.1).
  * A blank line ends that paragraph before an intended following HTML block. */
-export function blockBoundary(next: Node, preceding: Closing | null, opening: Opening | null,
-  parent: BoundaryParent | null = null): BlankRange | null {
+export function blockBoundary(next: Node, preceding: Closing | null, opening: Opening | null, parent: BoundaryParent | null = null): BlankRange | null {
   const range = boundaryRange(preceding, opening, parent);
   const completeHTML = next.type === schema.nodes.htmlTagBlock ||
     next.type === schema.nodes.htmlBlock && next.attrs.startCondition === 7;
-  if (!range || !preceding || !completeHTML ||
-    Closing.paragraph(preceding.leaf) === 'none' || !preceding.openQuote && preceding.continuation === null)
+  if (
+    !range || !preceding || !completeHTML ||
+    Closing.paragraph(preceding.leaf) === 'none' || !preceding.openQuote && preceding.continuation === null
+  )
     return range;
   return range.max < 1 ? null : { min: Math.max(1, range.min), max: range.max };
 }
@@ -99,14 +106,16 @@ function opensFlow(opening: Opening): boolean {
     case 'definition':
     case 'indentedCode':
     // A table's header remains paragraph text until its later delimiter row.
-    case 'table': return false;
+    case 'table':
+      return false;
     case 'atxHeading':
     case 'fence':
     case 'thematicBreak':
     case 'blockQuote':
     case 'listItem':
     case 'html':
-    case 'footnoteDefinition': return true;
+    case 'footnoteDefinition':
+      return true;
     default: {
       const exhaustive: never = opening.kind;
       return exhaustive;

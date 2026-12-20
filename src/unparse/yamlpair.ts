@@ -22,8 +22,8 @@ OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 */
-import { Pair, Scalar, isAlias, isCollection, isScalar, isSeq, type Node as YAMLNode } from 'yaml';
-import { stringifyString, type StringifyContext } from 'yaml/util';
+import { isAlias, isCollection, isScalar, isSeq, type Node as YAMLNode, Pair, Scalar } from 'yaml';
+import { type StringifyContext, stringifyString } from 'yaml/util';
 
 /** A YAML pair that remembers the whitespace after its colon. */
 export class SpelledPair extends Pair<YAMLNode, YAMLNode> {
@@ -67,8 +67,7 @@ class PairContext {
   write(onComment?: () => void, onChompKeep?: () => void): string {
     const context = this.context;
     const options = context.options;
-    let text = stringifyNode(this.pair.key, context,
-      () => { this.keyCommentDone = true; }, () => { this.chompKeep = true; });
+    let text = stringifyNode(this.pair.key, context, () => { this.keyCommentDone = true; }, () => { this.chompKeep = true; });
     if (!this.explicit && !context.inFlow && text.length > 1024) {
       if (options.simpleKeys)
         throw new Error('With simple keys, single line scalar must not span more than 1024 characters');
@@ -100,13 +99,14 @@ class PairContext {
     context.implicitKey = false;
     if (!this.explicit && !this.keyComment && isScalar(value)) context.indentAtStart = text.length + 1;
     this.chompKeep = false;
-    if (!options.indentSeq && context.indentStep.length >= 2 && !context.inFlow && !this.explicit &&
-      isSeq(value) && !value.flow && !value.tag && !value.anchor) {
+    if (
+      !options.indentSeq && context.indentStep.length >= 2 && !context.inFlow && !this.explicit &&
+      isSeq(value) && !value.flow && !value.tag && !value.anchor
+    ) {
       // If indentSeq === false, consider '- ' as part of indentation where possible.
       context.indent = context.indent.substring(2);
     }
-    const written = stringifyNode(value, context,
-      () => { this.valueCommentDone = true; }, () => { this.chompKeep = true; });
+    const written = stringifyNode(value, context, () => { this.valueCommentDone = true; }, () => { this.chompKeep = true; });
     text += this.separator(written) + written;
     if (context.inFlow) {
       if (this.valueCommentDone) onComment?.();
@@ -155,8 +155,7 @@ function hasPropertiesLine(text: string, newline: number): boolean {
 
 /** The library exposes node and tag stringifiers, but not its dispatch helper.
  * These nodes are already built; no parse or rendered-text search is involved. */
-function stringifyNode(node: YAMLNode, context: StringifyContext,
-  onComment: () => void, onChompKeep: () => void): string {
+function stringifyNode(node: YAMLNode, context: StringifyContext, onComment: () => void, onChompKeep: () => void): string {
   if (isAlias(node)) return node.toString(context);
   const tags = context.doc.schema.tags;
   let matches = node.tag ? tags.filter(tag => tag.tag === node.tag) : [];

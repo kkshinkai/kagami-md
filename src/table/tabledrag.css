@@ -79,8 +79,7 @@
   transform: translate(-50%, -50%);
   border-radius: 999px;
   pointer-events: none;
-  transition: width 120ms ease, height 120ms ease, opacity 120ms ease,
-    background-color 120ms ease, border-color 120ms ease, border-radius 120ms ease, box-shadow 120ms ease;
+  transition: width 120ms ease, height 120ms ease, opacity 120ms ease, background-color 120ms ease, border-color 120ms ease, border-radius 120ms ease, box-shadow 120ms ease;
 }
 
 /* Dimensions describe the fill; the 1px border sits outside it.
@@ -125,13 +124,11 @@
   height: 16px;
   flex: none;
   opacity: 0;
-  transform: scale(.8);
+  transform: scale(0.8);
   transition: opacity 120ms ease, transform 120ms ease;
 }
 
-.kagami-table-drag-handle[data-axis='column'] > svg {
-  transform: rotate(90deg) scale(.8);
-}
+.kagami-table-drag-handle[data-axis='column'] > svg { transform: rotate(90deg) scale(0.8); }
 
 .kagami-table-axis-mount:is(:hover, :focus-within, [data-selected='true']) .kagami-table-drag-handle::before {
   border-color: var(--editor-border-color);
@@ -139,9 +136,7 @@
   opacity: 1;
 }
 
-.kagami-table-axis-mount:is(:hover, :focus-within, [data-selected='true']) .kagami-table-drag-handle::after {
-  opacity: 0;
-}
+.kagami-table-axis-mount:is(:hover, :focus-within, [data-selected='true']) .kagami-table-drag-handle::after { opacity: 0; }
 
 .kagami-table-axis-mount:is(:hover, :focus-within, [data-selected='true']) [data-axis='row']::before {
   width: var(--handle-depth);
@@ -185,17 +180,11 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--editor-focus-color) 28%, transparent);
 }
 
-.kagami-table-drag-active .kagami-table-drag-handle {
-  cursor: grabbing;
-}
+.kagami-table-drag-active .kagami-table-drag-handle { cursor: grabbing; }
 
-.kagami-table-drag-active .kagami-table-axis-mount:not([data-selected='true']) {
-  visibility: hidden;
-}
+.kagami-table-drag-active .kagami-table-axis-mount:not([data-selected='true']) { visibility: hidden; }
 
-.kagami-table-axis-mount[data-dragging='true'] {
-  z-index: 9;
-}
+.kagami-table-axis-mount[data-dragging='true'] { z-index: 9; }
 
 .kagami-table-selection-outline {
   position: absolute;
@@ -206,9 +195,7 @@
   pointer-events: none;
 }
 
-.markdown-editor .kagami-table-drag .selectedCell::after {
-  display: none;
-}
+.markdown-editor .kagami-table-drag .selectedCell::after { display: none; }
 
 .kagami-table-drag-indicator {
   position: absolute;
@@ -225,9 +212,7 @@
   border-radius: 2px;
 }
 
-.kagami-table-drag-preview > table {
-  opacity: .18;
-}
+.kagami-table-drag-preview > table { opacity: 0.18; }
 
 .kagami-table-drag-preview::after {
   content: '';
@@ -280,14 +265,10 @@
   background: var(--editor-table-header-bg);
 }
 
-.kagami-table-drag [hidden] {
-  display: none;
-}
+.kagami-table-drag [hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .kagami-table-drag-handle::before,
   .kagami-table-drag-handle::after,
-  .kagami-table-drag-handle > svg {
-    transition: none;
-  }
+  .kagami-table-drag-handle > svg { transition: none; }
 }

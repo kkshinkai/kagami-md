@@ -18,15 +18,19 @@ export const inlineFormats: readonly InlineFormat[] = ['bold', 'italic', 'strike
 export function inlineFormat(node: Syntax): InlineFormat | null {
   if (!(node instanceof DelimitedSyntax)) return null;
   switch (node.type) {
-    case 'strongEmphasis': return 'bold';
-    case 'emphasis': return 'italic';
-    case 'strikethrough': return 'strike';
-    case 'highlight': return 'highlight';
+    case 'strongEmphasis':
+      return 'bold';
+    case 'emphasis':
+      return 'italic';
+    case 'strikethrough':
+      return 'strike';
+    case 'highlight':
+      return 'highlight';
   }
 }
 
 /** The source range inside a delimiter pair or a link's brackets. */
-export function inlineBody(node: InlineBranch): { from: number; to: number } {
+export function inlineBody(node: InlineBranch): { from: number; to: number; } {
   if (node instanceof DelimitedSyntax) return { from: node.openingDelimiter.end, to: node.closingDelimiter.start };
   return { from: node.openingBracket.end, to: node.closingBracket.start };
 }

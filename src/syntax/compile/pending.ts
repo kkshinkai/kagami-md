@@ -26,7 +26,7 @@ import {
 } from '../syntax/inline.js';
 import { type SourceRange } from '../syntax/syntax.js';
 // The text of a paragraph that ends in a block the editor does not convert yet, read for the
-// editor. The design is in private-docs/design/syntax/for-the-editor.md, "Pending"; the rows
+// editor. The design is in private-docs/design/syntax/for-the-editor.md#what-a-text-read-for-the-editor-holds; the rows
 // are those of private-docs/rules/pending.md.
 //
 // Kagami’s own. The text is read as blocks with the phrasing document grammar.

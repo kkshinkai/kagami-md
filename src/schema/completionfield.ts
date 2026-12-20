@@ -5,13 +5,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { DelimitedSyntax, Syntax, type Phrasing } from '../syntax/index.js';
 import type { MarkType, ResolvedPos } from 'prosemirror-model';
-import { TextSelection, type EditorState } from 'prosemirror-state';
-import { BindingState } from '../state/bindings.js';
-import { getParser } from '../state/parser.js';
+import { type EditorState, TextSelection } from 'prosemirror-state';
 import { fieldSource } from '../parse/field.js';
 import { walkInline } from '../parse/inline.js';
+import { BindingState } from '../state/bindings.js';
+import { getParser } from '../state/parser.js';
+import { DelimitedSyntax, type Phrasing, Syntax } from '../syntax/index.js';
 import { pendingMarks, schema } from '../types/schema.js';
 
 interface Occurrence {
@@ -21,7 +21,10 @@ interface Occurrence {
 }
 
 const transparent = new Set([
-  schema.marks.emphasis, schema.marks.strongEmphasis, schema.marks.strikethrough, schema.marks.highlight,
+  schema.marks.emphasis,
+  schema.marks.strongEmphasis,
+  schema.marks.strikethrough,
+  schema.marks.highlight,
 ]);
 
 /** One completion reading shares its field, parser mode, source offsets and marked occurrences. */

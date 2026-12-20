@@ -10,7 +10,7 @@ import { schema } from '../types/schema.js';
 
 /** The three owners of a recorded spelling field. */
 type Ownership = 'front' | 'back' | 'ordinary';
-type Field = { readonly kind: Ownership } | { readonly kind: 'nested'; readonly fields: Fields };
+type Field = { readonly kind: Ownership; } | { readonly kind: 'nested'; readonly fields: Fields; };
 interface Fields {
   readonly [name: string]: Field;
 }
@@ -23,7 +23,10 @@ const ordinary: Field = { kind: 'ordinary' };
 const block = { leadingBlankLines: front, trailingBlankLines: back, spacesBeforeBlock: front } as const;
 const container = { ...block, start: front, end: back } as const;
 const fence = {
-  fence: front, whitespaceAfterFence: front, closingFence: back, spacesBeforeClosingFence: back
+  fence: front,
+  whitespaceAfterFence: front,
+  closingFence: back,
+  spacesBeforeClosingFence: back,
 } as const;
 const yaml = { commentBefore: front, trailingComment: back, blankLineBefore: front, explicitTag: front } as const;
 
@@ -41,12 +44,20 @@ const spellings = new Map<NodeType, SpellingRule>([
   [schema.nodes.document, { fields: { start: front, end: back }, defaults: { start: 0, end: 0 } }],
   [schema.nodes.yamlFrontMatter, {
     fields: {
-      leadingBlankLines: front, trailingBlankLines: back, fence: front, indent: ordinary,
-      commentBefore: front, trailingComment: back
+      leadingBlankLines: front,
+      trailingBlankLines: back,
+      fence: front,
+      indent: ordinary,
+      commentBefore: front,
+      trailingComment: back,
     },
     defaults: {
-      leadingBlankLines: 0, trailingBlankLines: 0, fence: '---', indent: null, commentBefore: null,
-      trailingComment: null
+      leadingBlankLines: 0,
+      trailingBlankLines: 0,
+      fence: '---',
+      indent: null,
+      commentBefore: null,
+      trailingComment: null,
     },
   }],
   [schema.nodes.rawFrontMatter, {
@@ -66,42 +77,51 @@ const spellings = new Map<NodeType, SpellingRule>([
     fields: { ...block, fence: { kind: 'nested', fields: fence } },
     defaults: {
       ...plain,
-      fence: { fence: '```', whitespaceAfterFence: '', closingFence: '```', spacesBeforeClosingFence: 0 }
+      fence: { fence: '```', whitespaceAfterFence: '', closingFence: '```', spacesBeforeClosingFence: 0 },
     },
   }],
   [schema.nodes.mathBlock, {
     fields: { ...block, ...fence, meta: front },
     defaults: {
-      ...plain, fence: '$$', whitespaceAfterFence: '', closingFence: '$$', spacesBeforeClosingFence: 0,
-      meta: null
+      ...plain,
+      fence: '$$',
+      whitespaceAfterFence: '',
+      closingFence: '$$',
+      spacesBeforeClosingFence: 0,
+      meta: null,
     },
   }],
   [schema.nodes.htmlBlock, { fields: block, defaults: plain }],
   [schema.nodes.htmlTagBlock, { fields: block, defaults: plain }],
   [schema.nodes.thematicBreak, { fields: block, defaults: plain }],
-  [schema.nodes.blockQuote,
-    { fields: { ...container, whitespaceAfterMarker: front }, defaults: { ...empty, whitespaceAfterMarker: ' ' } }],
+  [schema.nodes.blockQuote, { fields: { ...container, whitespaceAfterMarker: front }, defaults: { ...empty, whitespaceAfterMarker: ' ' } }],
   [schema.nodes.callout, {
     fields: { ...container, whitespaceAfterMarker: ordinary, declaration: front, whitespaceAfterDeclaration: front },
     defaults: { ...empty, whitespaceAfterMarker: ' ', declaration: '[!NOTE]', whitespaceAfterDeclaration: '' },
   }],
-  [schema.nodes.bulletList,
-    {
-      fields: { ...container, pattern: front, tight: ordinary },
-      defaults: { ...empty, pattern: 'dash', tight: true }
-    }],
+  [schema.nodes.bulletList, {
+    fields: { ...container, pattern: front, tight: ordinary },
+    defaults: { ...empty, pattern: 'dash', tight: true },
+  }],
   [schema.nodes.orderedList, {
     fields: { ...container, pattern: front, tight: ordinary, numbering: ordinary },
     defaults: { ...empty, pattern: 'decimalDot', tight: true, numbering: 'sequential' },
   }],
   [schema.nodes.listItem, {
     fields: {
-      ...container, marker: front, whitespaceAfterMarker: front, startsOnMarkerLine: front,
-      continuationIndent: ordinary
+      ...container,
+      marker: front,
+      whitespaceAfterMarker: front,
+      startsOnMarkerLine: front,
+      continuationIndent: ordinary,
     },
     defaults: {
-      ...empty, trailingBlankLines: 0, marker: '-', whitespaceAfterMarker: ' ', startsOnMarkerLine: true,
-      continuationIndent: null
+      ...empty,
+      trailingBlankLines: 0,
+      marker: '-',
+      whitespaceAfterMarker: ' ',
+      startsOnMarkerLine: true,
+      continuationIndent: null,
     },
   }],
   [schema.nodes.footnoteDefinition, {
@@ -167,10 +187,13 @@ function framing(type: NodeType): 'quote' | 'definition' | null {
   const { blockQuote, callout, footnoteDefinition, linkReferenceDefinition } = type.schema.nodes;
   switch (type) {
     case blockQuote:
-    case callout: return 'quote';
+    case callout:
+      return 'quote';
     case footnoteDefinition:
-    case linkReferenceDefinition: return 'definition';
-    default: return null;
+    case linkReferenceDefinition:
+      return 'definition';
+    default:
+      return null;
   }
 }
 
@@ -205,7 +228,8 @@ class SpellingContext {
           value = selected === null ? null : this.select(owner.fields, a, b, defaults?.[name]);
           break;
         }
-        default: owner satisfies never;
+        default:
+          owner satisfies never;
       }
       if (value !== undefined) result[name] = value;
     }

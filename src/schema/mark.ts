@@ -5,22 +5,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { compositionState, compositionCommit } from '../state/input.js';
 import { isHistoryTransaction } from 'prosemirror-history';
 import type { Node } from 'prosemirror-model';
-import { Plugin, TextSelection, EditorState, type Transaction } from 'prosemirror-state';
+import { EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state';
 import type { Mapping } from 'prosemirror-transform';
-import {
-  captureFormattingSession, formattingMode, formattingPluginKey, isFormattingTransaction,
-  type FormattingMeta, type FormattingSession, type FormattingState,
-} from './format.js';
-import { MarkRange } from './markrange.js';
-import { BindingState } from '../state/bindings.js';
-import { getParser } from '../state/parser.js';
-import { readField, fieldSource } from '../parse/field.js';
-import type { Parser } from '../syntax/index.js';
-import type { InlineFormat } from './inlineformat.js';
 import { PluginDesc } from '../editor/plugin.js';
+import { fieldSource, readField } from '../parse/field.js';
+import { BindingState } from '../state/bindings.js';
+import { compositionCommit, compositionState } from '../state/input.js';
+import { getParser } from '../state/parser.js';
+import type { Parser } from '../syntax/index.js';
+import { captureFormattingSession, type FormattingMeta, formattingMode, formattingPluginKey, type FormattingSession, type FormattingState, isFormattingTransaction } from './format.js';
+import type { InlineFormat } from './inlineformat.js';
+import { MarkRange } from './markrange.js';
 
 /** Keep pending inline formatting attached to the characters accepted by native input. */
 export function mark(): PluginDesc[] {
@@ -29,9 +26,11 @@ export function mark(): PluginDesc[] {
 
 /** Spell the formatting session into the text input that owns it. */
 export function typeFormattedText(state: EditorState, tr: Transaction): void {
-  if (compositionState(state)?.isComposing && !tr.getMeta(compositionCommit) ||
-      !(tr.selection instanceof TextSelection) || isFormattingTransaction(tr) || isHistoryTransaction(tr) ||
-      !(tr.docChanged || tr.getMeta(compositionCommit))) return;
+  if (
+    compositionState(state)?.isComposing && !tr.getMeta(compositionCommit) ||
+    !(tr.selection instanceof TextSelection) || isFormattingTransaction(tr) || isHistoryTransaction(tr) ||
+    !(tr.docChanged || tr.getMeta(compositionCommit))
+  ) return;
   const previous = formattingPluginKey.getState(state)?.session;
   const session = previous && tr.docChanged ? transport(previous, tr.mapping) : previous;
   if (session) new FormatInput(state, session, tr).apply();
@@ -51,8 +50,10 @@ function applyFormatting(tr: Transaction, previous: FormattingState, old: Editor
   const meta = tr.getMeta(formattingPluginKey) as FormattingMeta | undefined;
   if (meta) return meta.kind === 'clear' ? idle : { rendered: true, session: meta.session };
   if (isHistoryTransaction(tr)) return { rendered: previous.rendered, session: null };
-  if (tr.getMeta('pointer') || tr.selectionSet && !tr.docChanged && !tr.getMeta('appendedTransaction') &&
-      !tr.selection.eq(old.selection)) return idle;
+  if (
+    tr.getMeta('pointer') || tr.selectionSet && !tr.docChanged && !tr.getMeta('appendedTransaction') &&
+      !tr.selection.eq(old.selection)
+  ) return idle;
   const session = previous.session && tr.docChanged ? transport(previous.session, tr.mapping) : previous.session;
   return { rendered: previous.rendered, session };
 }
@@ -69,7 +70,9 @@ function transport(session: FormattingSession, mapping: Mapping): FormattingSess
     to = map.map(to, 1);
   }
   return {
-    ...session, from, to,
+    ...session,
+    from,
+    to,
     framing: session.framing.map(range => ({ from: mapping.map(range.from, 1), to: mapping.map(range.to, -1) })),
   };
 }
@@ -89,15 +92,14 @@ class FormatInput {
   readonly tr: Transaction;
   readonly parser: Parser;
   readonly environment: BindingState;
-  readonly edits: { from: number; to: number; text: string }[] = [];
+  readonly edits: { from: number; to: number; text: string; }[] = [];
   get mapping(): Mapping { return this.tr.mapping; }
   readonly fields: Field[] = [];
   readonly operations: Operation[];
   next: FormattingSession | null = null;
 
   constructor(readonly state: EditorState, readonly session: FormattingSession, readonly input: Transaction) {
-    const tr = this.tr = EditorState.create({ doc: input.doc, selection: input.selection,
-      storedMarks: input.storedMarks }).tr;
+    const tr = this.tr = EditorState.create({ doc: input.doc, selection: input.selection, storedMarks: input.storedMarks }).tr;
     this.parser = getParser(state);
     this.environment = BindingState.after(BindingState.get(state), input);
     this.operations = [
@@ -122,9 +124,8 @@ class FormatInput {
       if (range.to > range.from) this.insert('', range.from, range.to);
     }
     for (const field of [...this.fields].reverse()) this.field(field);
-    const unchanged = this.fields.every(field =>
-      fieldSource(this.tr.doc.nodeAt(this.mapping.map(field.position, -1))!) === field.source);
-    if (!unchanged) for (const edit of this.edits) this.input.insertText(edit.text, edit.from, edit.to);
+    const unchanged = this.fields.every(field => fieldSource(this.tr.doc.nodeAt(this.mapping.map(field.position, -1))!) === field.source);
+    if (!unchanged) { for (const edit of this.edits) this.input.insertText(edit.text, edit.from, edit.to); }
     else if (this.tr.selection.eq(this.input.selection) && this.fields.length === 1) return null;
     this.input.setSelection(TextSelection.create(this.input.doc, this.tr.selection.anchor, this.tr.selection.head));
     return this.finish(this.input);
@@ -154,8 +155,7 @@ class FormatInput {
       const reading = readField(tr.doc.resolve(start), this.parser, environment);
       if (reading.kind === 'blocks') continue;
       const analysis = { value: source, children: reading.children };
-      const change = new MarkRange(analysis, from - start, to - start, operation.format, mode,
-        this.parser, environment).change(operation.enabled);
+      const change = new MarkRange(analysis, from - start, to - start, operation.format, mode, this.parser, environment).change(operation.enabled);
       if (!change) continue;
       const nextFrom = start + change.map(from - start, 1);
       const nextTo = start + change.map(to - start, -1);
@@ -164,9 +164,7 @@ class FormatInput {
       to = nextTo;
     }
     if (this.fields.length === 1)
-      this.next = captureFormattingSession(tr.doc, from, to, this.parser,
-        BindingState.after(BindingState.get(this.state), tr),
-        session.formats, session.excluded);
+      this.next = captureFormattingSession(tr.doc, from, to, this.parser, BindingState.after(BindingState.get(this.state), tr), session.formats, session.excluded);
   }
 
   change(start: number, source: string, change: MarkRange.Change, inputEnd: number): void {
@@ -192,8 +190,7 @@ class FormatInput {
   }
 }
 
-function endpoint(position: number, association: -1 | 1, start: number, length: number,
-  change: MarkRange.Change, mapping: Mapping): number {
+function endpoint(position: number, association: -1 | 1, start: number, length: number, change: MarkRange.Change, mapping: Mapping): number {
   return position >= start && position <= start + length
     ? start + change.map(position - start, association) : mapping.map(position, association);
 }

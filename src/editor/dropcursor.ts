@@ -6,17 +6,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { EditorView } from 'prosemirror-view';
-import type { DropIntent } from './blockdrop.js';
-import {
-  selectableBlocks,
-  rootBlockSequences,
-  blockAtPosition,
-  type BlockRange,
-  type SelectableBlock,
-} from '../state/selection.js';
-import { nodeView, type ChildSequence } from './blockview.js';
-import { localScale, positionOverlay, type Rect } from './coords.js';
+import { blockAtPosition, type BlockRange, rootBlockSequences, type SelectableBlock, selectableBlocks } from '../state/selection.js';
 import type { RenderedBlock } from './blockdrag.js';
+import type { DropIntent } from './blockdrop.js';
+import { type ChildSequence, nodeView } from './blockview.js';
+import { localScale, positionOverlay, type Rect } from './coords.js';
 
 export interface RenderedIntent {
   intent: DropIntent;
@@ -53,10 +47,9 @@ function measureSequence(layout: ChildSequence): SequenceGeometry | undefined {
   const tail = layout.trailing.getBoundingClientRect();
   const trailing = tail.width > 0 && tail.height > 0 ? tail : undefined;
   if (content.width <= 0 && !trailing) return;
-  const rect =
-    content.width > 0
-      ? contentRect(layout.content)
-      : { left: trailing!.left, right: trailing!.right, top: trailing!.top, bottom: trailing!.top };
+  const rect = content.width > 0
+    ? contentRect(layout.content)
+    : { left: trailing!.left, right: trailing!.right, top: trailing!.top, bottom: trailing!.top };
   return {
     rect,
     trailing,
@@ -71,7 +64,7 @@ function rootSequenceLayout(view: EditorView, range: BlockRange): ChildSequence 
 }
 
 /** A block's child column, its overlapping header, and its trailing insertion edge. */
-function bodyGeometry(view: EditorView, block: RenderedBlock): SequenceGeometry & { header?: Rect } {
+function bodyGeometry(view: EditorView, block: RenderedBlock): SequenceGeometry & { header?: Rect; } {
   const dom = view.nodeDOM(block.from) as HTMLElement;
   const layout = nodeView(dom)!;
   const content = layout.content!;
@@ -89,10 +82,10 @@ export function measureDropIntents(
   blocks: readonly RenderedBlock[],
   intents: readonly DropIntent[],
 ): RenderedIntent[] {
-  const byPosition = new Map(blocks.map((block) => [block.from, block]));
-  const roots = selectableBlocks(view.state.doc).filter((block) => !block.parent);
+  const byPosition = new Map(blocks.map(block => [block.from, block]));
+  const roots = selectableBlocks(view.state.doc).filter(block => !block.parent);
   const rootSequences = rootBlockSequences(view.state.doc);
-  return intents.flatMap((intent) => {
+  return intents.flatMap(intent => {
     const parent = intent.parent ? byPosition.get(intent.parent.from) ?? null : null;
     if (intent.parent && !parent) return []; // Hidden subtrees have no painted targets.
     if (parent) {
@@ -105,7 +98,7 @@ export function measureDropIntents(
     // A transparent root mapping ends before the Markdown body begins. Do not average a
     // property's trailing edge with an unrelated body block (or use its horizontal column).
     const sequence = !parent
-      ? rootSequences.find((range) => intent.boundary >= range.from && intent.boundary <= range.to)
+      ? rootSequences.find(range => intent.boundary >= range.from && intent.boundary <= range.to)
       : undefined;
     const neighbor = (block: BlockRange | undefined) =>
       block && (!sequence || (block.from >= sequence.from && block.to <= sequence.to))
@@ -124,10 +117,10 @@ export function measureDropIntents(
     } = parent
       ? bodyGeometry(view, parent)
       : {
-          ...(rootGeometry ?? { rect: contentRect(view.dom), end: undefined }),
-          header: undefined,
-          trailing: rootGeometry?.trailing,
-        };
+        ...(rootGeometry ?? { rect: contentRect(view.dom), end: undefined }),
+        header: undefined,
+        trailing: rootGeometry?.trailing,
+      };
     // A nested subtree's end stays at its bottom. An ordinary sibling gap uses
     // its midpoint. A preceding header contributes only an actual vertical gap;
     // a side label or an overlapping box must not move the line into the child.
@@ -177,8 +170,8 @@ class DropHit {
     readonly x: number,
     readonly y: number,
   ) {
-    this.lookup = new Map(blocks.map((block) => [block.from, block]));
-    this.roots = selectableBlocks(view.state.doc).filter((block) => !block.parent);
+    this.lookup = new Map(blocks.map(block => [block.from, block]));
+    this.roots = selectableBlocks(view.state.doc).filter(block => !block.parent);
     this.sequences = rootBlockSequences(view.state.doc);
   }
 
@@ -192,17 +185,17 @@ class DropHit {
       if (y >= block.rect.top && y <= block.rect.bottom && (x >= block.rect.left || !block.parent)) break;
       owner = owner.parent ?? undefined;
     }
-    const roots = blocks.filter((block) => !block.parent);
+    const roots = blocks.filter(block => !block.parent);
     const initial = owner
       ? lookup.get(owner.from)
-      : (roots.find((candidate) => candidate.rect.bottom >= y) ?? roots.at(-1));
+      : (roots.find(candidate => candidate.rect.bottom >= y) ?? roots.at(-1));
     if (!initial) return;
     let block: RenderedBlock = initial;
     // A header retains its upper half; a side label does not block entry to the child column.
     while (y >= block.rect.top && y <= block.rect.bottom) {
       const children = this.renderedChildren(block);
       if (!children.length) break;
-      const next: RenderedBlock = children.find((child) => child.rect.bottom >= y) ?? children.at(-1)!;
+      const next: RenderedBlock = children.find(child => child.rect.bottom >= y) ?? children.at(-1)!;
       const { header, end, trailing } = bodyGeometry(view, block);
       if (x < next.rect.left || (header && y < (header.top + header.bottom) / 2) || (trailing && y >= end))
         break;
@@ -212,7 +205,7 @@ class DropHit {
   }
 
   private renderedChildren(block: RenderedBlock): RenderedBlock[] {
-    return block.children.flatMap((child) => {
+    return block.children.flatMap(child => {
       const rendered = this.lookup.get(child.from);
       return rendered ? [rendered] : [];
     });
@@ -220,13 +213,13 @@ class DropHit {
 
   targetAt(parent: RenderedBlock | null, index: number, boundary?: number) {
     const candidates = this.targets.filter(
-      (target) => target.intent.parentPos === (parent?.from ?? -1) && target.intent.index === index,
+      target => target.intent.parentPos === (parent?.from ?? -1) && target.intent.index === index,
     );
     // A single logical boundary may be spelled at either side of transparent
     // list tokens. Only distinct storage-sequence intents need disambiguation.
     return candidates.length === 1
       ? candidates[0]
-      : candidates.find((target) => target.intent.boundary === boundary);
+      : candidates.find(target => target.intent.boundary === boundary);
   }
   siblingBlocks(block: RenderedBlock): readonly SelectableBlock[] {
     return block.parent ? block.parent.children : this.roots;
@@ -245,7 +238,7 @@ class DropHit {
     const parent = block.parent ? this.lookup.get(block.parent.from) ?? null : null;
     return this.targetAt(
       parent,
-      this.siblingBlocks(block).findIndex((sibling) => sibling.from === block.from) + 1,
+      this.siblingBlocks(block).findIndex(sibling => sibling.from === block.from) + 1,
       block.to,
     );
   }
@@ -264,7 +257,7 @@ class DropHit {
         this.y > geometry.trailing.bottom
       )
         continue;
-      const index = this.roots.filter((block) => block.to <= sequence.to).length;
+      const index = this.roots.filter(block => block.to <= sequence.to).length;
       const target = this.targetAt(null, index, sequence.to);
       if (target) return target;
     }
@@ -282,7 +275,7 @@ class DropHit {
         if (first) return first;
       }
       const siblings = this.siblingBlocks(block);
-      const index = siblings.findIndex((sibling) => sibling.from === block!.from);
+      const index = siblings.findIndex(sibling => sibling.from === block!.from);
       const parent = block.parent ? this.lookup.get(block.parent.from) ?? null : null;
       if (this.y > (block.rect.top + block.rect.bottom) / 2) {
         const after = this.targetAt(parent, index + 1, block.to);
@@ -292,7 +285,7 @@ class DropHit {
         if (
           previous?.children.length &&
           (parent ||
-            this.sequences.some((sequence) => previous.from >= sequence.from && block!.to <= sequence.to))
+            this.sequences.some(sequence => previous.from >= sequence.from && block!.to <= sequence.to))
         ) {
           const tail = this.afterTail(previous);
           if (tail) return tail;

@@ -6,10 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
-import { Plugin, PluginKey, type EditorState, type TextSelection } from 'prosemirror-state';
+import { type EditorState, Plugin, PluginKey, type TextSelection } from 'prosemirror-state';
 import { Decoration } from 'prosemirror-view';
-import { CAPSULE_START, revealState, type SourcePresentation } from '../editor/reveal.js';
 import { PluginDesc } from '../editor/plugin.js';
+import { CAPSULE_START, revealState, type SourcePresentation } from '../editor/reveal.js';
 import type { Revealing } from '../state/normalization.js';
 
 /** Present code spans as source capsules with native text editing. */
@@ -29,8 +29,7 @@ function codeSpanPresentation(): Plugin<SourcePresentation> {
 const presentationKey = new PluginKey<SourcePresentation>('code-span-presentation');
 
 /** The first piece of each occurrence holds its opening backticks: it is the capsule's start. */
-function draw(node: Node, position: number, _state: EditorState, _selection: TextSelection | null,
-  _visible: Revealing): Decoration[] {
+function draw(node: Node, position: number, _state: EditorState, _selection: TextSelection | null, _visible: Revealing): Decoration[] {
   const decorations: Decoration[] = [];
   const { codeSpan } = node.type.schema.marks;
   // Occurrences are numbered within a textblock, whose pieces are visited together.

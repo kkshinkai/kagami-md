@@ -5,10 +5,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { CalloutSyntax, LinkReferenceDefinitionSyntax, Parser, type BlockSyntax } from '../syntax/index.js';
 import { Fragment, type Node } from 'prosemirror-model';
 import type { Transform } from 'prosemirror-transform';
 import { fieldSource } from '../parse/field.js';
+import { type BlockSyntax, CalloutSyntax, LinkReferenceDefinitionSyntax, Parser } from '../syntax/index.js';
 import { looseList, setAttributes } from './frames.js';
 import { readingShapes } from './reading.js';
 import { reshapeBlocks } from './reshape.js';
@@ -23,8 +23,7 @@ const calloutParser = new Parser({ target: 'editor' });
  * definition with no separator. The text that stays text keeps its positions.
  * Returns their authored position map for the caller to place its selection.
  */
-export function realizeParagraph(tr: Transform, pos: number, blocks: readonly BlockSyntax[], text: string,
-                                 offset: number, keep?: Shape.Range): PositionMapping {
+export function realizeParagraph(tr: Transform, pos: number, blocks: readonly BlockSyntax[], text: string, offset: number, keep?: Shape.Range): PositionMapping {
   if (!tr.doc.nodeAt(pos)?.isTextblock) throw new RangeError('Realization requires a textblock');
   if (!blocks.length) return position => position;
   retainHTMLBlankLines(tr, pos, blocks[0]!, text);
@@ -32,11 +31,9 @@ export function realizeParagraph(tr: Transform, pos: number, blocks: readonly Bl
   const inside = keep && keep.from >= pos + 1 && keep.to <= pos + node.nodeSize - 1;
   const caret = inside && keep.from === keep.to ? keep.from - pos - 1 + offset : undefined;
   const authored = new Map<Shape, Node>();
-  const reading = readingShapes(blocks, text, tr.doc.type.schema,
-    [{ start: offset, end: offset + node.content.size, origin: pos + 1 }], authored);
+  const reading = readingShapes(blocks, text, tr.doc.type.schema, [{ start: offset, end: offset + node.content.size, origin: pos + 1 }], authored);
   for (const [shape, block] of authored) authored.set(shape, settledFrame(block));
-  for (const [shape, name] of [[reading.shapes[0], 'leadingBlankLines'],
-    [reading.shapes.at(-1), 'trailingBlankLines']] as const) {
+  for (const [shape, name] of [[reading.shapes[0], 'leadingBlankLines'], [reading.shapes.at(-1), 'trailingBlankLines']] as const) {
     if (!shape) continue;
     const block = authored.get(shape)!;
     const spelling = { ...block.attrs.spelling };
@@ -53,13 +50,14 @@ export function realizeParagraph(tr: Transform, pos: number, blocks: readonly Bl
 }
 
 /** Extend a realized bare link destination shape to retain active trailing spaces from the paragraph. */
-function retainActiveDestinationShape(shapes: Shape[], blocks: readonly BlockSyntax[], text: string,
-  pos: number, offset: number, caret: number, authored: Map<Shape, Node>): boolean {
+function retainActiveDestinationShape(shapes: Shape[], blocks: readonly BlockSyntax[], text: string, pos: number, offset: number, caret: number, authored: Map<Shape, Node>): boolean {
   for (let index = 0; index < blocks.length; index++) {
     const block = blocks[index]!;
     const shape = shapes[index];
-    if (!(block instanceof LinkReferenceDefinitionSyntax) || !block.titleField ||
-        block.destinationField.spelling.inAngleBrackets || shape?.kind !== 'children') {
+    if (
+      !(block instanceof LinkReferenceDefinitionSyntax) || !block.titleField ||
+      block.destinationField.spelling.inAngleBrackets || shape?.kind !== 'children'
+    ) {
       continue;
     }
     const titleOpen = block.titleField.contentStart - 1;
@@ -130,9 +128,13 @@ export function realizeCalloutTitle(tr: Transform, position: number): void {
   if (!(parsed instanceof CalloutSyntax)) throw new RangeError('A callout title must keep its declaration');
   const whitespace = parsed.spelling.whitespaceAfterDeclaration;
   tr.delete(position + 1, position + 1 + whitespace.length - gap.length);
-  setAttributes(tr, position - 1, { spelling: {
-    ...parsed.spelling, ...node.attrs.spelling, whitespaceAfterDeclaration: whitespace,
-  } });
+  setAttributes(tr, position - 1, {
+    spelling: {
+      ...parsed.spelling,
+      ...node.attrs.spelling,
+      whitespaceAfterDeclaration: whitespace,
+    },
+  });
 }
 
 function settledFrame(node: Node): Node {

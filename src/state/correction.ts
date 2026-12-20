@@ -6,26 +6,26 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node, ResolvedPos } from 'prosemirror-model';
-import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state';
-import { Mapping } from 'prosemirror-transform';
-import type { BindingSet, BindingLabels } from '../parse/bindings.js';
-import { BindingState } from './bindings.js';
-import { readField, fieldSource, fieldOptions, hasPending, lazyField, splitDestinationSpace } from '../parse/field.js';
-import type { Parser } from '../syntax/index.js';
-import { changedRanges, transactionChangedRanges, transactionMapping, type Change } from './changes.js';
-import { getParser } from './parser.js';
-import { restoringHistory } from './history.js';
-import { update } from '../transform/transform.js';
-import { activePending, leftLine, normalizeLines, setContent } from './field.js';
-import { composing, compositionCommit, compositionState, focusKey } from './input.js';
-import { normalizationKey } from './normalization.js';
+import { type EditorState, Plugin, PluginKey, type Transaction } from 'prosemirror-state';
+import type { Mapping } from 'prosemirror-transform';
+import { BindingLabels, type BindingSet } from '../parse/bindings.js';
+import { fieldOptions, fieldSource, hasPending, lazyField, readField, splitDestinationSpace } from '../parse/field.js';
+import { correctCallout } from '../schema/callout.js';
 import { correctFrontmatter, normalizeFrontmatterSelection } from '../schema/frontmatter.js';
 import { correctHTML } from '../schema/html.js';
 import { correctList } from '../schema/list.js';
-import { correctCallout } from '../schema/callout.js';
-import { correctTrailingWhitespace } from './trailingwhitespace.js';
+import type { Parser } from '../syntax/index.js';
+import { update } from '../transform/transform.js';
+import { BindingState } from './bindings.js';
+import { type Change, changedRanges, PositionMaps, transactionChangedRanges } from './changes.js';
+import { activePending, leftLine, normalizeLines, setContent } from './field.js';
+import { restoringHistory } from './history.js';
+import { composing, compositionCommit, compositionState, focusKey } from './input.js';
+import { normalizationKey } from './normalization.js';
+import { getParser } from './parser.js';
 import { pretense } from './pretense.js';
 import { conditional, refreshDefinitionMeaning, replaceParagraph, rereadDefinition } from './settlement.js';
+import { correctTrailingWhitespace } from './trailingwhitespace.js';
 
 /** Fields waiting for a settled reading, also marking transactions produced by that reading. */
 export const phrasingKey = new PluginKey<readonly number[]>('phrasing');
@@ -66,7 +66,7 @@ export function correction(): Plugin {
       }
       if (!replay) settled = normalizeFrontmatterSelection(tr) || settled;
       return tr.steps.length || tr.getMeta(phrasingKey) || tr.getMeta(focusKey) ||
-        settled ? tr : null;
+          settled ? tr : null;
     },
   });
 }
@@ -78,41 +78,53 @@ export class CorrectionFields {
   private readonly repairs = new Set<number>();
   private readonly start: number;
   private readonly changes: readonly Change[];
+  /** Steps written since this batch began, shared by the corrections that visit its fields. */
+  readonly output: PositionMaps;
 
-  constructor(readonly transactions: readonly Transaction[], readonly before: EditorState,
-    readonly state: EditorState, readonly tr: Transaction, previous = before.doc,
-    changes = transactionChangedRanges(transactions), mapping = transactionMapping(transactions), start = tr.steps.length,
-    updates = transactions.flatMap(transaction => phrasingUpdates(transaction))) {
+  constructor(
+    readonly transactions: readonly Transaction[],
+    readonly before: EditorState,
+    readonly state: EditorState,
+    readonly tr: Transaction,
+    previous = before.doc,
+    changes = transactionChangedRanges(transactions),
+    updates = transactions.flatMap(transaction => phrasingUpdates(transaction)),
+    /** From the original document to the start of this batch, including earlier batches. */
+    private readonly input = changes.mapping,
+  ) {
     this.updates.push(...updates);
     const completed = new Set(updates.flatMap(update => [...update.completed]));
-    this.start = start;
-    this.changes = changes;
-    const inverse = mapping.invert();
-    const replay = start === 0 && restoringHistory(transactions);
+    this.start = tr.steps.length;
+    this.output = new PositionMaps(tr.mapping, this.start);
+    this.changes = changes.ranges;
+    const replay = this.start === 0 && restoringHistory(transactions);
     const scanned = new Set<number>();
     const scan = (node: Node, position: number): boolean => {
       if (scanned.has(position)) return false;
       scanned.add(position);
       if (!node.isTextblock) return true;
       if (node.type === node.type.schema.nodes.paragraph) this.repairs.add(position);
-      const old = previous.resolve(inverse.map(position + 1, 1));
+      const old = previous.resolve(changes.inverse.map(position + 1, 1));
       const current = tr.doc.resolve(position + 1);
-      if (!completed.has(node) &&
-          (replay || !old.parent.content.eq(current.parent.content) || !samePhrasing(old, current)))
+      if (
+        !completed.has(node) &&
+        (replay || !old.parent.content.eq(current.parent.content) || !samePhrasing(old, current))
+      )
         this.inputs.add(position);
       return false;
     };
-    for (const change of changes) tr.doc.nodesBetween(change.start, change.end, (node, position) => {
-      if (node.type.isInGroup('list')) return true;
-      if (scan(node, position)) node.descendants((child, offset) => scan(child, position + 1 + offset));
-      return false;
-    });
-    if (!start && transactions.some(tr => tr.getMeta(compositionCommit))) {
+    for (const change of this.changes)
+      tr.doc.nodesBetween(change.start, change.end, (node, position) => {
+        if (node.type.isInGroup('list')) return true;
+        if (scan(node, position)) node.descendants((child, offset) => scan(child, position + 1 + offset));
+        return false;
+      });
+    if (!this.start && transactions.some(tr => tr.getMeta(compositionCommit))) {
       const head = tr.selection.$head;
       if (head.depth) this.inputs.add(head.before());
       const position = compositionState(before)?.activeTextblockPos;
       if (position != null) {
-        const at = mapping.mapResult(position, 1);
+        const at = changes.mapping.mapResult(position, 1);
         if (!at.deletedAfter) this.inputs.add(at.pos);
       }
     }
@@ -122,7 +134,7 @@ export class CorrectionFields {
 
   /** A preceding correction changed this field's source within the same batch. */
   include(position: number, tr: Transaction): void {
-    const original = tr.mapping.slice(this.start).invert().map(position, 1);
+    const original = this.output.current.invert().map(position, 1);
     this.inputs.add(original);
     if (tr.doc.nodeAt(position)?.type === tr.doc.type.schema.nodes.paragraph) this.repairs.add(original);
   }
@@ -132,7 +144,7 @@ export class CorrectionFields {
   }
 
   private positions(positions: ReadonlySet<number>, tr: Transaction): number[] {
-    const mapping = tr.mapping.slice(this.start);
+    const mapping = this.output.current;
     const result = new Set<number>();
     for (const position of positions) {
       const at = mapping.mapResult(position, 1);
@@ -141,18 +153,20 @@ export class CorrectionFields {
     return [...result].sort((a, b) => b - a);
   }
 
-  ranges(tr: Transaction): { from: number; to: number }[] {
-    const mapping = tr.mapping.slice(this.start);
+  ranges(tr: Transaction): { from: number; to: number; }[] {
+    const added = changedRanges(tr.steps.slice(this.start), tr.mapping.slice(this.start));
     const ranges = this.changes.map(change => ({
-      from: mapping.map(change.start, -1), to: mapping.map(change.end, 1),
+      from: added.mapping.map(change.start, -1),
+      to: added.mapping.map(change.end, 1),
     }));
-    for (const change of changedRanges(tr.steps.slice(this.start), new Mapping(tr.mapping.maps.slice(this.start))))
+    for (const change of added.ranges)
       ranges.push({ from: change.start, to: change.end });
-    if (!this.start && this.transactions.some(tr => tr.getMeta(compositionCommit)))
+    if (!this.start && this.transactions.some(tr => tr.getMeta(compositionCommit))) {
       for (const position of this.textblocks(tr))
         ranges.push({ from: position, to: position + tr.doc.nodeAt(position)!.nodeSize });
+    }
     ranges.sort((a, b) => a.from - b.from);
-    const merged: { from: number; to: number }[] = [];
+    const merged: { from: number; to: number; }[] = [];
     for (const range of ranges) {
       const previous = merged.at(-1);
       if (previous && range.from <= previous.to) previous.to = Math.max(previous.to, range.to);
@@ -161,17 +175,19 @@ export class CorrectionFields {
     return merged;
   }
 
-  mapping(tr: Transaction): Mapping {
-    const mapping = transactionMapping(this.transactions);
-    mapping.appendMapping(tr.mapping);
+  /** From the state before the input transactions through the corrections so far. */
+  get mapping(): Mapping {
+    const output = this.output.current;
+    if (!output.maps.length) return this.input;
+    const mapping = this.input.slice();
+    mapping.appendMapping(output);
     return mapping;
   }
 
+  /** Rescan just the new steps, keeping the full mapping for positions in the original state. */
   next(previous: Node, start: number): CorrectionFields {
-    const mapping = new Mapping(this.tr.mapping.maps.slice(start));
-    const fields = new CorrectionFields(this.transactions, this.before, this.state, this.tr, previous,
-      changedRanges(this.tr.steps.slice(start), mapping), mapping, this.tr.steps.length, this.updates);
-    return fields;
+    const changes = changedRanges(this.tr.steps.slice(start), this.tr.mapping.slice(start));
+    return new CorrectionFields(this.transactions, this.before, this.state, this.tr, previous, changes, this.updates, this.mapping);
   }
 }
 
@@ -216,8 +232,10 @@ function pendingFields(tr: Transaction, before: readonly number[], state: Editor
   if (tr.getMeta(phrasingKey) || restoringHistory([tr])) return [];
   const pending = new Set(before);
   const previous = state.selection.$head;
-  if (tr.selectionSet && previous.depth && leftLine(previous, tr.selection, tr.mapping) &&
-      settlesPhrasing(previous, state)) {
+  if (
+    tr.selectionSet && previous.depth && leftLine(previous, tr.selection, tr.mapping) &&
+    settlesPhrasing(previous, state)
+  ) {
     pending.add(previous.before());
   }
   const mapped: number[] = [];
@@ -231,8 +249,9 @@ function pendingFields(tr: Transaction, before: readonly number[], state: Editor
 /** One correction's transaction, mapping, binding environments and completed readings. */
 class PhrasingCorrection {
   readonly doc: Node;
-  readonly start: number;
-  get output(): Mapping { return this.tr.mapping.slice(this.start); }
+  private readonly outputStart: number;
+  /** Only the position maps written by this phrasing pass, after any earlier repairs. */
+  get output(): Mapping { return this.fields.output.current.slice(this.outputStart); }
   readonly mapping: Mapping;
   readonly inverse: Mapping;
   readonly parser: Parser;
@@ -241,11 +260,10 @@ class PhrasingCorrection {
   readonly blur: boolean;
   readonly updates: PhrasingUpdate[] = [];
 
-  constructor(readonly transactions: readonly Transaction[], readonly before: EditorState,
-    readonly state: EditorState, readonly tr: Transaction, readonly fields: CorrectionFields) {
+  constructor(readonly transactions: readonly Transaction[], readonly before: EditorState, readonly state: EditorState, readonly tr: Transaction, readonly fields: CorrectionFields) {
     this.doc = tr.doc;
-    this.start = tr.steps.length;
-    this.mapping = fields.mapping(tr);
+    this.outputStart = fields.output.current.maps.length;
+    this.mapping = fields.mapping;
     this.inverse = this.mapping.invert();
     this.parser = getParser(state);
     this.replay = restoringHistory(transactions);
@@ -273,13 +291,14 @@ class PhrasingCorrection {
   }
 
   positions(): number[] {
-    const positions = new Set(this.fields.textblocks(this.tr).filter(position =>
-      this.tr.doc.nodeAt(position)!.type.isInGroup('field')));
+    const positions = new Set(this.fields.textblocks(this.tr).filter(position => this.tr.doc.nodeAt(position)!.type.isInGroup('field')));
     if (!this.replay && this.released && !this.tr.getMeta(phrasingKey)) {
       for (const position of phrasingKey.getState(this.state)!) positions.add(this.tr.mapping.map(position, 1));
       const previous = this.before.selection.$head;
-      if (previous.depth && (this.blur || leftLine(previous, this.tr.selection, this.mapping)) &&
-          settlesPhrasing(previous, this.before)) {
+      if (
+        previous.depth && (this.blur || leftLine(previous, this.tr.selection, this.mapping)) &&
+        settlesPhrasing(previous, this.before)
+      ) {
         const mapped = this.mapping.mapResult(previous.before(), 1);
         if (!mapped.deletedAcross) positions.add(mapped.pos);
       }
@@ -391,8 +410,7 @@ class PhrasingCorrection {
       }
     }
     const changed = tr.mapping.slice(start);
-    this.updates.push({ bindings: environment,
-      completed: completedPhrasing(tr.doc, changed.map(at, -1), changed.map(at + node.nodeSize, 1)) });
+    this.updates.push({ bindings: environment, completed: completedPhrasing(tr.doc, changed.map(at, -1), changed.map(at + node.nodeSize, 1)) });
   }
 }
 
@@ -427,31 +445,33 @@ class BindingCorrection {
   readonly changed: BindingLabels;
   readonly updates: InvalidatedReading[];
   readonly completed = new Set<Node>();
-  readonly start: number;
   readonly doc: Node;
 
-  constructor(readonly transactions: readonly Transaction[], readonly before: EditorState,
-    readonly state: EditorState, readonly tr: Transaction, readonly fields: CorrectionFields) {
-    this.start = tr.steps.length;
+  constructor(readonly transactions: readonly Transaction[], readonly before: EditorState, readonly state: EditorState, readonly tr: Transaction, readonly fields: CorrectionFields) {
     this.doc = tr.doc;
     this.parser = getParser(state);
     this.bindings = BindingState.after(BindingState.get(state), tr);
     this.changed = BindingState.get(before).changed(this.bindings);
     this.updates = [];
-    for (const update of fields.updates) this.updates.push({
-      ...update, changed: update.bindings.changed(this.bindings),
-    });
+    for (const update of fields.updates)
+      this.updates.push({
+        ...update,
+        changed: update.bindings.changed(this.bindings),
+      });
     if (restoringHistory(transactions)) this.tr.setMeta('addToHistory', false);
   }
 
   apply(): Transaction | null {
-    if (!this.changed.size && this.updates.every(update => !update.changed.size)) return null;
     // The parser recorded which fields asked about each label; only those are read again.
-    const positions = this.bindings.affected(this.changed);
-    for (const update of this.updates) {
-      for (const position of this.bindings.affected(update.changed)) positions.add(position);
+    const labels = new BindingLabels();
+    for (const changed of [this.changed, ...this.updates.map(update => update.changed)]) {
+      for (const label of changed.definitions) labels.definitions.add(label);
+      for (const label of changed.footnotes) labels.footnotes.add(label);
     }
-    for (const position of [...positions].sort((a, b) => b - a)) {
+    if (!labels.size) return null;
+    // A refresh writes only inside its textblock. Going right to left keeps every remaining
+    // position valid even when a later field's content changed size.
+    for (const position of [...this.bindings.affected(labels)].sort((a, b) => b - a)) {
       const node = this.doc.nodeAt(position);
       if (node) this.refresh(node, position);
     }
@@ -464,8 +484,10 @@ class BindingCorrection {
   refresh(node: Node, pos: number): void {
     if (!node.isTextblock) return;
     const types = node.type.schema.nodes;
-    if (node.type !== types.paragraph && node.type !== types.heading &&
-        node.type !== types.tableParagraph && node.type !== types.calloutTitle) return;
+    if (
+      node.type !== types.paragraph && node.type !== types.heading &&
+      node.type !== types.tableParagraph && node.type !== types.calloutTitle
+    ) return;
     const previous = this.updates.findLast(update => update.completed.has(node));
     const invalidated = previous ? previous.changed : this.changed;
     if (!invalidated.size) return;
@@ -473,18 +495,18 @@ class BindingCorrection {
     const text = fieldSource(node);
     const location = this.doc.resolve(pos + 1);
     const reading = readField(location, this.parser, this.bindings);
-    const at = this.tr.mapping.slice(this.start).map(pos, 1);
     // Imported lazy lines retain their unmarked paragraph reading until pretense repair.
-    if (reading.kind === 'blocks' || reading.kind === 'pending' &&
+    if (
+      reading.kind === 'blocks' || reading.kind === 'pending' &&
         (reading.pending.type === 'pendingTable' || reading.pending.type === 'pendingSetextUnderline') &&
-        location.depth >= 2 && !hasPending(node)) {
-      BindingState.record(this.tr, at, reading.references, reading.kind === 'blocks');
-      this.completed.add(this.tr.doc.nodeAt(at)!);
+        location.depth >= 2 && !hasPending(node)
+    ) {
+      BindingState.record(this.tr, pos, reading.references, reading.kind === 'blocks');
+      this.completed.add(this.tr.doc.nodeAt(pos)!);
       return;
     }
-    setContent(this.tr, at, reading.frontier, text, reading.references);
-    this.completed.add(this.tr.doc.nodeAt(at)!);
+    setContent(this.tr, pos, reading.frontier, text, reading.references);
+    this.completed.add(this.tr.doc.nodeAt(pos)!);
     return;
   }
-
 }

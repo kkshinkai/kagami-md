@@ -6,13 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
-import {
-  isLinkDestination, isLinkTitle, type LinkDestinationSpelling,
-  type LinkTitleSpelling
-} from '../syntax/index.js';
-import type { Closing, ListPattern } from './unparsed.js';
-import { schema } from '../types/schema.js';
 import { fieldSource, splitDestinationSpace } from '../parse/field.js';
+import { isLinkDestination, isLinkTitle, type LinkDestinationSpelling, type LinkTitleSpelling } from '../syntax/index.js';
+import { schema } from '../types/schema.js';
+import type { Closing, ListPattern } from './unparsed.js';
 
 /** The source text of one inline node. */
 export function inlineNode(node: Node): string {
@@ -49,7 +46,7 @@ export function indentation(node: Node): string {
 
 /**
  * A list's punctuation: the one it records, or the default of its kind, changed to the other of its
- * kind where a list of that punctuation is open before it (private-docs/design/influences.md, I3).
+ * kind where a list of that punctuation is open before it (private-docs/design/influences.md#i3-two-lists-of-the-same-marker).
  */
 export function listPattern(node: Node, previous: ListPattern | null): ListPattern {
   const ordered = node.type === schema.nodes.orderedList;
@@ -95,10 +92,14 @@ export function expressesEmpty(parent: Node, index: number): boolean {
     case schema.nodes.document:
       return parent.childCount === 1 ||
         parent.childCount === 2 && index === 1 && parent.child(0).type.isInGroup('frontMatter');
-    case schema.nodes.blockQuote: return parent.childCount === 1;
-    case schema.nodes.listItem: return index === 0 && (parent.childCount === 1 || parent.attrs.checked !== null);
-    case schema.nodes.footnoteDefinition: return parent.childCount === 2;
-    default: return false;
+    case schema.nodes.blockQuote:
+      return parent.childCount === 1;
+    case schema.nodes.listItem:
+      return index === 0 && (parent.childCount === 1 || parent.attrs.checked !== null);
+    case schema.nodes.footnoteDefinition:
+      return parent.childCount === 2;
+    default:
+      return false;
   }
 }
 
@@ -134,7 +135,7 @@ export function definitionFrames(node: Node): readonly FieldFrame[] {
   if (!delimiter) throw new RangeError('The definition title has no delimiter that preserves its source');
   result.push({
     before: (spelling?.whitespaceBeforeTitle ?? ' ') + delimiter,
-    after: delimiter === '(' ? ')' : delimiter
+    after: delimiter === '(' ? ')' : delimiter,
   });
   return result;
 }

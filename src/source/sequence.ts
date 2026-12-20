@@ -171,8 +171,7 @@ class SequenceNode<T extends Measured> extends Sequence<T> {
       const end = editor ? offset + child.size : source + child.length;
       if (position < end || i === this.children.length - 1) {
         const found = child.find(position - (editor ? offset : source), editor);
-        return { index: index + found.index, unit: found.unit,
-          source: source + found.source, editor: offset + found.editor };
+        return { index: index + found.index, unit: found.unit, source: source + found.source, editor: offset + found.editor };
       }
       index += child.count;
       source += child.length;

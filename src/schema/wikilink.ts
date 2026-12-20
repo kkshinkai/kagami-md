@@ -5,8 +5,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { BackslashEscapeSyntax, TriviaTokenSyntax, WikiEmbedSyntax, WikilinkSyntax, type Syntax } from '../syntax/index.js';
-import { triggerRange, type TriggerPrompt, type TriggerSource } from '../editor/trigger.js';
+import { type TriggerPrompt, triggerRange, type TriggerSource } from '../editor/trigger.js';
+import { BackslashEscapeSyntax, type Syntax, TriviaTokenSyntax, WikiEmbedSyntax, WikilinkSyntax } from '../syntax/index.js';
 import { CompletionField } from './completionfield.js';
 
 /** A target completion retains the original embed marker, alias, size and table delimiter spelling. */
@@ -19,8 +19,10 @@ export interface WikilinkPrompt extends TriggerPrompt {
 
 /** Find the parsed link or embed with the opening marker owned by this prompt. */
 function findWikilink(syntax: readonly Syntax[], from: number, embed: boolean): WikilinkSyntax | WikiEmbedSyntax | undefined {
-  return syntax.find((token): token is WikilinkSyntax | WikiEmbedSyntax => token.start === from &&
-    (embed ? token instanceof WikiEmbedSyntax : token instanceof WikilinkSyntax));
+  return syntax.find((token): token is WikilinkSyntax | WikiEmbedSyntax =>
+    token.start === from &&
+    (embed ? token instanceof WikiEmbedSyntax : token instanceof WikilinkSyntax)
+  );
 }
 
 /** The cell's escape before an alias delimiter belongs to the table, outside the destination. */

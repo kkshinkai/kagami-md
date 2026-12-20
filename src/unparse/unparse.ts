@@ -5,26 +5,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { RetainedList, type RetainedBlock } from '../source/index.js';
-import { fieldSource, frontMatterSource, splitDestinationSpace } from '../parse/field.js';
 import { Fragment, type Node, type ResolvedPos, type Slice } from 'prosemirror-model';
-import { fitsIndentedCode, fitsOnMarkerLine, htmlBlockEnds, isLinkDestination, isLinkTitle, longestClosingFence,
-  needsEdgeMark, paragraphReactions, repairPhrasing, startsLinkTitle, measureWidth, type CalloutSpelling,
-  Parser, type FootnoteDefinitionSpelling,
-  type MathBlockSpelling, type TableSpelling } from '../syntax/index.js';
-import { schema, pendingMarks, type CodeSpelling, type HeadingSpelling } from '../types/schema.js';
-import {
-  after, blanks, definitionFrames, expressesEmpty, footnoteLabelFrame, indentation, inlineNode, itemMarker, itemPattern,
-  listPattern, quoteMarker
-} from './frames.js';
+import { fieldSource, frontMatterSource, splitDestinationSpace } from '../parse/field.js';
+import { type RetainedBlock, RetainedList } from '../source/index.js';
+import { type CalloutSpelling, fitsIndentedCode, fitsOnMarkerLine, type FootnoteDefinitionSpelling, htmlBlockEnds, isLinkDestination, isLinkTitle, longestClosingFence, type MathBlockSpelling, measureWidth, needsEdgeMark, paragraphReactions, Parser, repairPhrasing, startsLinkTitle, type TableSpelling } from '../syntax/index.js';
+import { type CodeSpelling, type HeadingSpelling, pendingMarks, schema } from '../types/schema.js';
+import { after, blanks, definitionFrames, expressesEmpty, footnoteLabelFrame, indentation, inlineNode, itemMarker, itemPattern, listPattern, quoteMarker } from './frames.js';
 import { frontMatterFence, markerPattern, opensAfterMarker } from './markers.js';
-import {
-  blockBoundary, boundaryRange, constrainBoundary, requestedBoundary,
-  type BoundaryParent
-} from './separators.js';
-import {
-  Closing, type DisambiguationContext, type Opening, type Unparsed
-} from './unparsed.js';
+import { blockBoundary, type BoundaryParent, boundaryRange, constrainBoundary, requestedBoundary } from './separators.js';
+import { Closing, type DisambiguationContext, type Opening, type Unparsed } from './unparsed.js';
 import { unparseFrontMatter, unparseYAML } from './yaml.js';
 
 const dropsChildParser = new Parser({ target: 'editor' });
@@ -56,8 +45,14 @@ export const defaultUnparseOptions: unparse.Options = {
 /** Write a block as the only block of a file, as an export shows its source. */
 export function unparseAlone(node: Node): Unparsed {
   return unparse(node, {
-    column: 0, laterColumn: 0, preceding: null, followed: false, terminated: false,
-    parent: schema.nodes.document.create(null, node), index: 0, loose: true,
+    column: 0,
+    laterColumn: 0,
+    preceding: null,
+    followed: false,
+    terminated: false,
+    parent: schema.nodes.document.create(null, node),
+    index: 0,
+    loose: true,
   }, defaultUnparseOptions);
 }
 
@@ -67,8 +62,7 @@ export function unparseAlone(node: Node): Unparsed {
  *
  * @param list The list both are items of, or null at the top level.
  */
-export function unitSeparator(left: RetainedBlock | RetainedList, right: RetainedBlock | RetainedList,
-  list: Node | null): number {
+export function unitSeparator(left: RetainedBlock | RetainedList, right: RetainedBlock | RetainedList, list: Node | null): number {
   const loose = list?.attrs.spelling?.tight === false;
   let parent: BoundaryParent | null = null;
   if (list) parent = { sameList: true, loose };
@@ -99,26 +93,34 @@ export function unparseSlice(slice: Slice, from: ResolvedPos, options: unparse.O
   let openEnd = slice.openEnd;
   for (let open = Math.min(openStart, openEnd); open && content.childCount === 1; open--) {
     const only = content.firstChild!;
-    if ((only.type === schema.nodes.linkReferenceDefinition ||
+    if (
+      (only.type === schema.nodes.linkReferenceDefinition ||
         only.type === schema.nodes.footnoteDefinition && only.firstChild?.type === schema.nodes.footnoteLabel) &&
-        only.childCount > 1) break;
+      only.childCount > 1
+    ) break;
     content = only.content;
     openStart--;
     openEnd--;
   }
   if (content.firstChild?.isInline) return content.content.map(inlineNode).join('');
-  if (from.parent.type === schema.nodes.yamlSequence &&
-      content.content.every(node => node.type.isInGroup('yamlNode')))
+  if (
+    from.parent.type === schema.nodes.yamlSequence &&
+    content.content.every(node => node.type.isInGroup('yamlNode'))
+  )
     content = Fragment.from(from.parent.type.create(null, content));
   if (content.childCount > 1 && content.content.every(node => node.type === schema.nodes.yamlPair))
     content = Fragment.from(schema.nodes.yamlMapping.create(null, content));
   const firstType = content.firstChild?.type;
-  if (firstType === schema.nodes.linkLabel || firstType === schema.nodes.linkDestination ||
-      firstType === schema.nodes.linkTitle || firstType === schema.nodes.footnoteLabel) {
+  if (
+    firstType === schema.nodes.linkLabel || firstType === schema.nodes.linkDestination ||
+    firstType === schema.nodes.linkTitle || firstType === schema.nodes.footnoteLabel
+  ) {
     for (let depth = from.depth; depth >= 1; depth--) {
       const ancestor = from.node(depth);
-      if (ancestor.type === schema.nodes.linkReferenceDefinition ||
-          ancestor.type === schema.nodes.footnoteDefinition) {
+      if (
+        ancestor.type === schema.nodes.linkReferenceDefinition ||
+        ancestor.type === schema.nodes.footnoteDefinition
+      ) {
         content = Fragment.from(ancestor.copy(content));
         if (openStart > 0) openStart++;
         if (openEnd > 0) openEnd++;
@@ -140,10 +142,20 @@ export function unparseSlice(slice: Slice, from: ResolvedPos, options: unparse.O
     openEndNodes.add(endNode);
     endNode = endNode.lastChild;
   }
-  return new UnparseContext(true, options, openStartNodes, openEndNodes).sequence({
-    column: 0, laterColumn: 0, preceding: null, followed: false, terminated: false,
-    parent: root, index: 0, loose: true,
-  }, 1, false).body;
+  return new UnparseContext(true, options, openStartNodes, openEndNodes).sequence(
+    {
+      column: 0,
+      laterColumn: 0,
+      preceding: null,
+      followed: false,
+      terminated: false,
+      parent: root,
+      index: 0,
+      loose: true,
+    },
+    1,
+    false,
+  ).body;
 }
 
 /** A field's text as written: under `trim`, without the spaces and tabs it starts with. */
@@ -206,59 +218,77 @@ export function writtenChildren(parent: Node, from: number, options: unparse.Opt
 }
 
 /** Whether the writing option leaves this child out, including its margin and boundary. */
-export function dropsChild(parent: Node, index: number, kept: boolean, preceded: boolean,
-  options: unparse.Options): boolean {
-  if (options.keepEmptyParagraph === 'keep-all-with-zwsp' ||
-    !emptyParagraph(parent.child(index), options) || expressesEmpty(parent, index)) return false;
+export function dropsChild(parent: Node, index: number, kept: boolean, preceded: boolean, options: unparse.Options): boolean {
+  if (
+    options.keepEmptyParagraph === 'keep-all-with-zwsp' ||
+    !emptyParagraph(parent.child(index), options) || expressesEmpty(parent, index)
+  ) return false;
   if (kept) return false;
   if (preceded || index + 1 === parent.childCount) return true;
   const next = parent.child(index + 1);
-  if (next.type !== schema.nodes.paragraph &&
-    !(next.type === schema.nodes.heading && next.attrs.form === 'setext')) return true;
+  if (
+    next.type !== schema.nodes.paragraph &&
+    !(next.type === schema.nodes.heading && next.attrs.form === 'setext')
+  ) return true;
   const taskMarker = parent.type === schema.nodes.listItem && parent.attrs.checked === null;
   const calloutDeclaration = parent.type === schema.nodes.blockQuote;
   if (!taskMarker && !calloutDeclaration) return true;
   const reading = dropsChildParser.transduce(writtenFieldText(next, options), {
-    phrasing: 'paragraph', settle: true, firstInListItem: taskMarker, firstInBlockQuote: calloutDeclaration,
+    phrasing: 'paragraph',
+    settle: true,
+    firstInListItem: taskMarker,
+    firstInBlockQuote: calloutDeclaration,
   });
   // A Setext heading keeps its item reading through the existing marker-line repair.
   // A declaration first in a quote has no such repair, whichever paragraph-content block holds it.
-  return reading.kind !== 'inline' || !reading.children.some(child => child.type === 'calloutDeclaration' ||
-    child.type === 'taskMarker' && next.type === schema.nodes.paragraph);
+  return reading.kind !== 'inline' || !reading.children.some(child =>
+    child.type === 'calloutDeclaration' ||
+    child.type === 'taskMarker' && next.type === schema.nodes.paragraph
+  );
 }
 
 /** Settings shared by a walk over the supplied document nodes. */
 class UnparseContext {
-  constructor(readonly clipboard: boolean, readonly options: unparse.Options,
-    readonly openStartNodes: ReadonlySet<Node> = new Set(),
-    readonly openEndNodes: ReadonlySet<Node> = new Set()) {}
+  constructor(readonly clipboard: boolean, readonly options: unparse.Options, readonly openStartNodes: ReadonlySet<Node> = new Set(), readonly openEndNodes: ReadonlySet<Node> = new Set()) {}
 
   block(node: Node, context: DisambiguationContext): Unparsed {
     const margin = blockMargin(node, context);
     const column = context.column + margin.length;
     switch (node.type) {
-      case schema.nodes.paragraph: return this.paragraph(node, context, margin);
-      case schema.nodes.heading: return this.heading(node, margin, column);
-      case schema.nodes.codeBlock: return this.code(node, context, margin);
-      case schema.nodes.mathBlock: return this.math(node, context, margin);
+      case schema.nodes.paragraph:
+        return this.paragraph(node, context, margin);
+      case schema.nodes.heading:
+        return this.heading(node, margin, column);
+      case schema.nodes.codeBlock:
+        return this.code(node, context, margin);
+      case schema.nodes.mathBlock:
+        return this.math(node, context, margin);
       case schema.nodes.htmlBlock:
       case schema.nodes.htmlTagBlock: {
         const condition = node.type === schema.nodes.htmlTagBlock ? 7 : node.attrs.startCondition;
         const end = htmlBlockEnds(node.textContent, condition);
-        return written(margin + node.textContent, 'html', column, condition !== 7,
-          { ...Closing.none, leaf: condition <= 5 && end !== null ? 'none' : 'html' });
+        return written(margin + node.textContent, 'html', column, condition !== 7, { ...Closing.none, leaf: condition <= 5 && end !== null ? 'none' : 'html' });
       }
       case schema.nodes.thematicBreak:
-        // Kept from front matter at the start of the file (private-docs/design/influences.md, I5).
-        return fenceOpening(written(margin + (!this.clipboard && context.parent.type === schema.nodes.document &&
-          !context.preceding && !blanks(context.parent, 'start') ? '----' : '---'),
-          'thematicBreak', column, false));
-      case schema.nodes.blockQuote: return this.quote(node, context, margin);
-      case schema.nodes.callout: return this.callout(node, context, margin);
+        // Kept from front matter at the start of the file (private-docs/design/influences.md#i5-a-front-matter-fence-at-the-start-of-the-file).
+        return fenceOpening(written(
+          margin + (!this.clipboard && context.parent.type === schema.nodes.document &&
+              !context.preceding && !blanks(context.parent, 'start') ? '----' : '---'),
+          'thematicBreak',
+          column,
+          false,
+        ));
+      case schema.nodes.blockQuote:
+        return this.quote(node, context, margin);
+      case schema.nodes.callout:
+        return this.callout(node, context, margin);
       case schema.nodes.bulletList:
-      case schema.nodes.orderedList: return this.list(node, context);
-      case schema.nodes.listItem: return new ItemContext(this, node, context, margin).write();
-      case schema.nodes.footnoteDefinition: return this.footnote(node, context, margin);
+      case schema.nodes.orderedList:
+        return this.list(node, context);
+      case schema.nodes.listItem:
+        return new ItemContext(this, node, context, margin).write();
+      case schema.nodes.footnoteDefinition:
+        return this.footnote(node, context, margin);
       case schema.nodes.linkReferenceDefinition: {
         const atStart = this.clipboard && this.openStartNodes.has(node) && context.index === 0;
         const atEnd = this.clipboard && this.openEndNodes.has(node) && context.index === context.parent.childCount - 1;
@@ -272,8 +302,7 @@ class UnparseContext {
           const frame = frames[index]!;
           body += frame.before + fieldSource(node.child(index)) + frame.after;
         }
-        return written(body, 'definition', column, false,
-          { ...Closing.none, leaf: node.childCount === 3 ? 'definitionComplete' : 'definition' });
+        return written(body, 'definition', column, false, { ...Closing.none, leaf: node.childCount === 3 ? 'definitionComplete' : 'definition' });
       }
       case schema.nodes.table:
         return written(this.table(node, margin), 'table', column, true, { ...Closing.none, leaf: 'table' });
@@ -303,8 +332,7 @@ class UnparseContext {
    *
    * @param framed Whether the parent's leading blank lines are written before them.
    */
-  sequence(first: DisambiguationContext, defaultGap: number, framed: boolean,
-    children = writtenChildren(first.parent, first.index, this.options)): Unparsed {
+  sequence(first: DisambiguationContext, defaultGap: number, framed: boolean, children = writtenChildren(first.parent, first.index, this.options)): Unparsed {
     const parts: string[] = [];
     let opening: Opening | null = null;
     let closing = first.preceding;
@@ -342,9 +370,9 @@ class UnparseContext {
     }
     const { parent, index } = context;
     const edge = (text || !expressesEmpty(parent, index)) && needsEdgeMark(text, 'paragraph', {
-      taskMarker: !context.preceding && parent.type === schema.nodes.listItem && parent.attrs.checked === null,
-      calloutDeclaration: !context.preceding && parent.type === schema.nodes.blockQuote,
-    }) ? '\u200b' : '';
+        taskMarker: !context.preceding && parent.type === schema.nodes.listItem && parent.attrs.checked === null,
+        calloutDeclaration: !context.preceding && parent.type === schema.nodes.blockQuote,
+      }) ? '\u200b' : '';
     const pending = pendingLines(node);
     const reactions = new Set(paragraphReactions(text, context.laterColumn).filter(line => !pending.has(line)));
     const lines = text.split('\n');
@@ -353,8 +381,7 @@ class UnparseContext {
     // A transient terminal paragraph break becomes the last line's ending at a following boundary.
     if (context.followed && text.endsWith('\n')) body = body.slice(0, -1);
     if (!body) return { body, opening: null, closing: Closing.none };
-    return fenceOpening(written(body, startsLinkTitle(text) && !edge ? 'linkTitle' : 'text',
-      context.column + margin.length, false, { ...Closing.none, leaf: 'paragraph' }));
+    return fenceOpening(written(body, startsLinkTitle(text) && !edge ? 'linkTitle' : 'text', context.column + margin.length, false, { ...Closing.none, leaf: 'paragraph' }));
   }
 
   private heading(node: Node, margin: string, column: number): Unparsed {
@@ -368,26 +395,22 @@ class UnparseContext {
     if (atx) {
       const close = spelling?.closingSequence;
       const head = '#'.repeat(node.attrs.level) + (spelling?.whitespaceAfterMarker || (text ? ' ' : ''));
-      return written(margin + head + edge + text + (close ? close.whitespaceBefore + close.sequence : ''),
-        'atxHeading', column, true);
+      return written(margin + head + edge + text + (close ? close.whitespaceBefore + close.sequence : ''), 'atxHeading', column, true);
     }
     const underline = spelling?.underline;
     const width = underline && !underline.matchesText
       ? underline.length : Math.max(1, ...text.split('\n').map(line => measureWidth(line).width));
-    return fenceOpening(written(margin + edge + text + '\n' + (node.attrs.level === 1 ? '=' : '-').repeat(width),
-      startsLinkTitle(text) ? 'linkTitle' : 'text', column, false));
+    return fenceOpening(written(margin + edge + text + '\n' + (node.attrs.level === 1 ? '=' : '-').repeat(width), startsLinkTitle(text) ? 'linkTitle' : 'text', column, false));
   }
 
-  private fenced(node: Node, opening: string, closing: string | null, margin: string,
-    context: DisambiguationContext): Unparsed {
+  private fenced(node: Node, opening: string, closing: string | null, margin: string, context: DisambiguationContext): Unparsed {
     const text = node.textContent;
     const padding = continuationMargin(context, margin);
     let body = margin + opening;
     if (text || closing !== null) body += '\n';
     if (text) body += text.split('\n').map(line => padding + line).join('\n');
     if (closing !== null) body += (text ? '\n' : '') + closing;
-    return written(body, 'fence', context.column + margin.length, true,
-      { ...Closing.none, leaf: closing === null ? 'fence' : 'none' });
+    return written(body, 'fence', context.column + margin.length, true, { ...Closing.none, leaf: closing === null ? 'fence' : 'none' });
   }
 
   private code(node: Node, context: DisambiguationContext, margin: string): Unparsed {
@@ -395,10 +418,11 @@ class UnparseContext {
     const language: string | null = node.attrs.language;
     const meta: string | null = node.attrs.meta;
     const text = node.textContent;
-    const opening: Opening = { kind: 'indentedCode', column: context.column + 4,
-      interruptsParagraph: false, frontMatter: null };
-    if (indentedCode(node) &&
-      boundaryRange(context.preceding, opening, { sameList: false, loose: context.loose }) !== null) {
+    const opening: Opening = { kind: 'indentedCode', column: context.column + 4, interruptsParagraph: false, frontMatter: null };
+    if (
+      indentedCode(node) &&
+      boundaryRange(context.preceding, opening, { sameList: false, loose: context.loose }) !== null
+    ) {
       const body = text.split('\n').map(line => line ? '    ' + line : '').join('\n');
       return written(body, 'indentedCode', opening.column, false, { ...Closing.none, leaf: 'indentedCode' });
     }
@@ -409,8 +433,7 @@ class UnparseContext {
     const fence = closingFence(useTilde ? '~~~' : saved?.fence ?? '```', text, 3, column);
     const info = (language ?? '').replace(/\\/g, '\\\\').replace(/&/g, '&amp;') + (meta ? ' ' + meta : '');
     const close = fenceClose(saved?.closingFence, fence, text, context);
-    return this.fenced(node, fence + (saved?.whitespaceAfterFence ?? '') + info,
-      close === null ? null : ' '.repeat(saved?.spacesBeforeClosingFence ?? 0) + close, margin, context);
+    return this.fenced(node, fence + (saved?.whitespaceAfterFence ?? '') + info, close === null ? null : ' '.repeat(saved?.spacesBeforeClosingFence ?? 0) + close, margin, context);
   }
 
   private math(node: Node, context: DisambiguationContext, margin: string): Unparsed {
@@ -418,8 +441,7 @@ class UnparseContext {
     const column = context.laterColumn + continuationMargin(context, margin).length;
     const fence = closingFence(spelling?.fence ?? '$$', node.textContent, 2, column);
     const close = fenceClose(spelling?.closingFence, fence, node.textContent, context);
-    return this.fenced(node, fence + (spelling?.whitespaceAfterFence ?? '') + (spelling?.meta ?? ''),
-      close === null ? null : ' '.repeat(spelling?.spacesBeforeClosingFence ?? 0) + close, margin, context);
+    return this.fenced(node, fence + (spelling?.whitespaceAfterFence ?? '') + (spelling?.meta ?? ''), close === null ? null : ' '.repeat(spelling?.spacesBeforeClosingFence ?? 0) + close, margin, context);
   }
 
   private quote(node: Node, context: DisambiguationContext, margin: string): Unparsed {
@@ -429,8 +451,7 @@ class UnparseContext {
       later: quoteMarker(gap, context.laterColumn),
     };
     const body = new QuoteContext(this, node, context, prefixes).write(0);
-    return written(body.body, 'blockQuote', context.column + margin.length, opensAfterMarker(body.opening),
-      { ...Closing.none, leaf: blanks(node, 'end') ? 'none' : Closing.paragraph(body.closing.leaf), openQuote: true });
+    return written(body.body, 'blockQuote', context.column + margin.length, opensAfterMarker(body.opening), { ...Closing.none, leaf: blanks(node, 'end') ? 'none' : Closing.paragraph(body.closing.leaf), openQuote: true });
   }
 
   private callout(node: Node, context: DisambiguationContext, margin: string): Unparsed {
@@ -444,13 +465,11 @@ class UnparseContext {
       ? spelling.declaration : `[!${calloutType.toUpperCase()}]`;
     let text = first + declaration + (spelling?.whitespaceAfterDeclaration || (title.content.size ? ' ' : ''))
       + fieldSource(title);
-    const body = new QuoteContext(this, node, { ...context, column: context.laterColumn },
-      { first: later, later }).write(1);
+    const body = new QuoteContext(this, node, { ...context, column: context.laterColumn }, { first: later, later }).write(1);
     if (body.body) text += '\n' + body.body;
     else text += ('\n' + bareQuote(later)).repeat(blanks(node, 'end'));
     const leaf = blanks(node, 'end') || !body.body ? 'none' : Closing.paragraph(body.closing.leaf);
-    return written(text, 'blockQuote', context.column + margin.length, true,
-      { ...Closing.none, leaf, openQuote: true });
+    return written(text, 'blockQuote', context.column + margin.length, true, { ...Closing.none, leaf, openQuote: true });
   }
 
   private list(node: Node, context: DisambiguationContext): Unparsed {
@@ -467,10 +486,11 @@ class UnparseContext {
         preceding: closing,
         followed: follows || context.followed,
         terminated: follows || blanks(node, 'end') > 0 || context.terminated,
-        parent: node, index, loose,
+        parent: node,
+        index,
+        loose,
       });
-      if (index) parts.push(separator(node.child(index - 1), child, closing, part.opening,
-        Number(loose), { sameList: true, loose }));
+      if (index) parts.push(separator(node.child(index - 1), child, closing, part.opening, Number(loose), { sameList: true, loose }));
       parts.push(part.body);
       if (!opening) opening = part.opening;
       closing = part.closing;
@@ -480,11 +500,20 @@ class UnparseContext {
 
   private footnote(node: Node, context: DisambiguationContext, margin: string): Unparsed {
     if (this.clipboard && node.firstChild?.type !== schema.nodes.footnoteLabel) {
-      return this.sequence({
-        column: context.column, laterColumn: context.laterColumn,
-        preceding: context.preceding, followed: context.followed, terminated: context.terminated,
-        parent: node, index: 0, loose: true,
-      }, 1, false);
+      return this.sequence(
+        {
+          column: context.column,
+          laterColumn: context.laterColumn,
+          preceding: context.preceding,
+          followed: context.followed,
+          terminated: context.terminated,
+          parent: node,
+          index: 0,
+          loose: true,
+        },
+        1,
+        false,
+      );
     }
     const atStart = this.clipboard && this.openStartNodes.has(node) && context.index === 0;
     const atEnd = this.clipboard && this.openEndNodes.has(node) && context.index === context.parent.childCount - 1;
@@ -495,8 +524,7 @@ class UnparseContext {
     const head = (atStart ? '' : labelFrame.before) + fieldSource(node.child(0)) + (labelOnlyEnd ? '' : labelFrame.after);
     const gap = labelFrame.gap;
     const children = writtenChildren(node, 1, this.options);
-    if (!children.length) return written(headMargin + head, 'footnoteDefinition', context.column + margin.length,
-      false, { ...Closing.none, continuation: context.laterColumn + 4 });
+    if (!children.length) return written(headMargin + head, 'footnoteDefinition', context.column + margin.length, false, { ...Closing.none, continuation: context.laterColumn + 4 });
     const first = node.child(children[0]!);
     const marginAffectsBody = first.type === schema.nodes.codeBlock || first.type === schema.nodes.mathBlock ||
       first.type.isInGroup('list');
@@ -504,28 +532,34 @@ class UnparseContext {
       !(marginAffectsBody && openingIndent(first) > 0);
     const continuation = Math.max(4, spelling?.continuationIndent ?? 4);
     const childColumn = compact ? after(margin + head + gap, context.column) : context.laterColumn + 4;
-    const body = this.sequence({
-      column: childColumn, laterColumn: context.laterColumn + continuation,
-      preceding: null, followed: context.followed, terminated: context.terminated,
-      parent: node, index: 1, loose: true,
-    }, 1, true, children);
+    const body = this.sequence(
+      {
+        column: childColumn,
+        laterColumn: context.laterColumn + continuation,
+        preceding: null,
+        followed: context.followed,
+        terminated: context.terminated,
+        parent: node,
+        index: 1,
+        loose: true,
+      },
+      1,
+      true,
+      children,
+    );
     // The label owns all opening whitespace; the child's Opening identifies only structural margin.
     const ownedMargin = compact && body.opening ? body.opening.column - childColumn : 0;
     const text = headMargin + head + (compact ? gap : '\n    ') +
       prefix(body.body.slice(ownedMargin), '', ' '.repeat(continuation), '', '');
-    return written(text, 'footnoteDefinition', context.column + margin.length,
-      !compact || opensAfterMarker(body.opening),
-      { ...body.closing, continuation: context.laterColumn + 4, openList: null, openQuote: false });
+    return written(text, 'footnoteDefinition', context.column + margin.length, !compact || opensAfterMarker(body.opening), { ...body.closing, continuation: context.laterColumn + 4, openList: null, openQuote: false });
   }
 
   private table(node: Node, margin: string): string {
     const rows = node.content.content;
     const spelling: TableSpelling | null = node.attrs.spelling;
     const count = Math.max(0, ...rows.map(row => row.childCount));
-    const alignments: Array<string | null> = Array.from({ length: count },
-      (_, index) => node.attrs.alignments[index] ?? null);
-    const widths = alignments.map((alignment, index) => Math.max(delimiterWidth(alignment),
-      ...rows.map(row => measureWidth(row.maybeChild(index) ? fieldSource(row.child(index).child(0)) : '').width)));
+    const alignments: Array<string | null> = Array.from({ length: count }, (_, index) => node.attrs.alignments[index] ?? null);
+    const widths = alignments.map((alignment, index) => Math.max(delimiterWidth(alignment), ...rows.map(row => measureWidth(row.maybeChild(index) ? fieldSource(row.child(index).child(0)) : '').width)));
     const padding: string = spelling?.cellPadding ?? 'oneSpace';
     const enclosed = (spelling?.enclosedInPipes ?? true) || count === 1;
     const lines: string[] = [];
@@ -561,8 +595,7 @@ interface QuotePrefixes {
 class QuoteContext {
   private closing: Closing | null = null;
   private closingColumn: number;
-  constructor(readonly writer: UnparseContext, readonly owner: Node, readonly context: DisambiguationContext,
-    readonly prefixes: QuotePrefixes) {
+  constructor(readonly writer: UnparseContext, readonly owner: Node, readonly context: DisambiguationContext, readonly prefixes: QuotePrefixes) {
     this.closingColumn = context.laterColumn;
   }
 
@@ -609,8 +642,7 @@ class QuoteContext {
     return { body: parts.join(''), opening, closing: this.closing ?? Closing.none };
   }
 
-  private child(node: Node, index: number, first: string, later: string, column: number,
-    followed: boolean): Unparsed {
+  private child(node: Node, index: number, first: string, later: string, column: number, followed: boolean): Unparsed {
     const childColumn = after(first, column);
     return this.writer.block(node, {
       column: childColumn,
@@ -618,7 +650,9 @@ class QuoteContext {
       preceding: shiftClosing(this.closing, childColumn - this.closingColumn),
       followed,
       terminated: followed || blanks(this.owner, 'end') > 0 || this.context.terminated,
-      parent: this.owner, index, loose: true,
+      parent: this.owner,
+      index,
+      loose: true,
     });
   }
 }
@@ -640,8 +674,7 @@ class ItemContext {
   readonly head: string;
   readonly children: readonly number[];
 
-  constructor(readonly writer: UnparseContext, readonly node: Node, readonly context: DisambiguationContext,
-    readonly margin: string) {
+  constructor(readonly writer: UnparseContext, readonly node: Node, readonly context: DisambiguationContext, readonly margin: string) {
     const list = context.parent.type.isInGroup('list') ? context.parent : null;
     this.marker = list ? itemMarker(list, node, context.index, itemPattern(list, context.index, context.preceding))
       : node.attrs.spelling?.marker ?? '-';
@@ -676,7 +709,8 @@ class ItemContext {
     return written(text, 'listItem', this.context.column + this.margin.length, interrupts, {
       leaf: checked !== null && this.node.childCount === 1 ? 'paragraph' : body.closing.leaf,
       continuation: this.context.laterColumn + columns,
-      openList: markerPattern(marker), openQuote: false,
+      openList: markerPattern(marker),
+      openQuote: false,
     });
   }
 
@@ -695,12 +729,19 @@ class ItemContext {
         ? this.context.laterColumn + columns : after(this.margin + this.head, this.context.column);
       const follows = at + 1 < this.children.length;
       const part = this.writer.block(child, {
-        column: firstColumn, laterColumn: this.context.laterColumn + continuation,
-        preceding: closing, followed: follows || this.context.followed, terminated: follows || this.context.terminated,
-        parent: this.node, index, loose,
+        column: firstColumn,
+        laterColumn: this.context.laterColumn + continuation,
+        preceding: closing,
+        followed: follows || this.context.followed,
+        terminated: follows || this.context.terminated,
+        parent: this.node,
+        index,
+        loose,
       });
-      if (at && !loose && blockBoundary(child, closing, part.opening, { sameList: false, loose }) === null &&
-        blockBoundary(child, closing, part.opening, { sameList: false, loose: true }) !== null)
+      if (
+        at && !loose && blockBoundary(child, closing, part.opening, { sameList: false, loose }) === null &&
+        blockBoundary(child, closing, part.opening, { sameList: false, loose: true }) !== null
+      )
         return this.body(compact, true);
       children.push({ node: child, part, continuation, preceding: closing });
       if (!opening) opening = part.opening;
@@ -710,8 +751,7 @@ class ItemContext {
     const parts: string[] = [];
     for (let index = 0; index < children.length; index++) {
       const child = children[index]!;
-      if (index) parts.push(separator(children[index - 1]!.node, child.node, child.preceding, child.part.opening,
-        Number(this.loose), { sameList: false, loose }), ' '.repeat(columns));
+      if (index) parts.push(separator(children[index - 1]!.node, child.node, child.preceding, child.part.opening, Number(this.loose), { sameList: false, loose }), ' '.repeat(columns));
       parts.push(prefix(childBody(child.node, child.part.body), '', ' '.repeat(child.continuation), '', ''));
     }
     return { body: parts.join(''), opening, closing: closing ?? Closing.none };
@@ -723,20 +763,18 @@ class ItemContext {
     const padding = this.node.attrs.checked === null && first !== undefined ? openingIndent(this.node.child(first)) : 0;
     const at = this.context.column + this.margin.length + this.marker.length;
     const width = after(this.gap + ' '.repeat(padding), at) - at;
-    return continuationMargin(this.context,
-      this.margin).length + this.marker.length + (compact && width <= 4 ? width : 1);
+    return continuationMargin(this.context, this.margin).length + this.marker.length + (compact && width <= 4 ? width : 1);
   }
 }
 
 /** A nonempty body with an opening and, by default, no continuation. */
-function written(body: string, kind: Opening.Kind, column: number, interruptsParagraph: boolean,
-  closing: Closing = Closing.none): Unparsed {
+function written(body: string, kind: Opening.Kind, column: number, interruptsParagraph: boolean, closing: Closing = Closing.none): Unparsed {
   return { body, opening: { kind, column, interruptsParagraph, frontMatter: null }, closing };
 }
 
 /**
  * A thematic break, paragraph or Setext heading, which can stand first in a file: its opening
- * records the front matter fence its first line is (private-docs/design/influences.md, I5).
+ * records the front matter fence its first line is (private-docs/design/influences.md#i5-a-front-matter-fence-at-the-start-of-the-file).
  */
 function fenceOpening(written: Unparsed): Unparsed {
   return written.opening ? { ...written, opening: { ...written.opening, frontMatter: frontMatterFence(written.body) } }
@@ -744,8 +782,7 @@ function fenceOpening(written: Unparsed): Unparsed {
 }
 
 /** The recorded sibling gap constrained by the grammar's boundary range. */
-function separator(previous: Node, next: Node, closing: Closing | null, opening: Opening | null,
-  defaultGap: number, parent: BoundaryParent | null = null): string {
+function separator(previous: Node, next: Node, closing: Closing | null, opening: Opening | null, defaultGap: number, parent: BoundaryParent | null = null): string {
   const requested = requestedBoundary(previous, next, defaultGap);
   let range = blockBoundary(next, closing, opening, parent);
   if (!range && parent && !parent.loose) range = blockBoundary(next, closing, opening, { ...parent, loose: true });
@@ -822,8 +859,7 @@ function continuationMargin(context: DisambiguationContext, margin: string): str
 }
 
 /** Keep an open or recorded closer only while it preserves the field and its extent. */
-function fenceClose(saved: string | null | undefined, fence: string, text: string,
-  context: DisambiguationContext): string | null {
+function fenceClose(saved: string | null | undefined, fence: string, text: string, context: DisambiguationContext): string | null {
   // The last field newline needs a further physical ending when the fence stays open.
   if (saved === null && !context.followed && (context.terminated || !text.endsWith('\n'))) return null;
   return saved && saved[0] === fence[0] && saved.length >= fence.length ? saved : fence;

@@ -5,17 +5,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { DOMSerializer, type Node, type ResolvedPos } from 'prosemirror-model';
 import { keymap } from 'prosemirror-keymap';
-import { Plugin, Selection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state';
+import { DOMSerializer, type Node, type ResolvedPos } from 'prosemirror-model';
+import { type Command, type EditorState, Plugin, Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import type { EditorView, NodeView, ViewMutationRecord } from 'prosemirror-view';
-import { fieldSource } from '../parse/field.js';
-import { schema } from '../types/schema.js';
-import { registerBlockView, type BlockView, type HandleTarget } from '../editor/blockview.js';
+import { type BlockView, type HandleTarget, registerBlockView } from '../editor/blockview.js';
 import { PluginDesc } from '../editor/plugin.js';
+import { fieldSource } from '../parse/field.js';
 import { mapTextSelection } from '../state/selection.js';
+import { insert, remove, reshape, type Shape, unwrap } from '../transform/transform.js';
+import { schema } from '../types/schema.js';
 import { definitionFrames } from '../unparse/frames.js';
-import { insert, remove, reshape, unwrap, type Shape } from '../transform/transform.js';
 import { applyTransaction, cursorContext, liftOut, ownsTextblock, type TextblockContext } from './textblockcontext.js';
 
 /** Definition fields, their keys, and readings that depend on their bindings. */
@@ -28,14 +28,18 @@ export function link(): PluginDesc[] {
 
 /** Definition frames and punctuation declare their own editable and measurable DOM. */
 function definitionViews(): Plugin {
-  return new Plugin({ props: { nodeViews: {
-    linkReferenceDefinition: definitionView,
-    footnoteDefinition: definitionView,
-    linkLabel: (node, view, getPos) => new DefinitionFieldView(node, view, getPos),
-    linkDestination: (node, view, getPos) => new DefinitionFieldView(node, view, getPos),
-    linkTitle: (node, view, getPos) => new DefinitionFieldView(node, view, getPos),
-    footnoteLabel: (node, view, getPos) => new DefinitionFieldView(node, view, getPos),
-  } } });
+  return new Plugin({
+    props: {
+      nodeViews: {
+        linkReferenceDefinition: definitionView,
+        footnoteDefinition: definitionView,
+        linkLabel: (node, view, getPos) => new DefinitionFieldView(node, view, getPos),
+        linkDestination: (node, view, getPos) => new DefinitionFieldView(node, view, getPos),
+        linkTitle: (node, view, getPos) => new DefinitionFieldView(node, view, getPos),
+        footnoteLabel: (node, view, getPos) => new DefinitionFieldView(node, view, getPos),
+      },
+    },
+  });
 }
 
 /** Backspace at the start of a footnote's body, or in its empty label: the footnote becomes its
@@ -91,9 +95,11 @@ export const enterFootnote: Command = (state, dispatch) => {
     if (!first || firstTextblock(first, pos) === null) insert(tr, pos, tr.doc.type.schema.nodes.paragraph, {});
     return applyTransaction(state, dispatch, tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 1))));
   }
-  if (ownsTextblock(context, footnote) && textblock.type === state.schema.nodes.paragraph &&
-      !textblock.content.size && $from.node(footnote).childCount > 2 &&
-      $from.index(footnote) === $from.node(footnote).childCount - 1) {
+  if (
+    ownsTextblock(context, footnote) && textblock.type === state.schema.nodes.paragraph &&
+    !textblock.content.size && $from.node(footnote).childCount > 2 &&
+    $from.index(footnote) === $from.node(footnote).childCount - 1
+  ) {
     return applyTransaction(state, dispatch, liftOut(state, context, footnote));
   }
   return false;
@@ -149,8 +155,7 @@ function moveByDefinitionField(direction: -1 | 1): Command {
     const besideField = position.fields[position.index + direction];
     let selection: Selection | null;
     if (besideField) selection = TextSelection.create(state.doc, direction < 0 ? besideField.end : besideField.start);
-    else selection = Selection.findFrom(state.doc.resolve(direction < 0 ? position.from : position.to), direction,
-      true);
+    else selection = Selection.findFrom(state.doc.resolve(direction < 0 ? position.from : position.to), direction, true);
     // Without a neighboring text position the caret stays out of the punctuation.
     if (selection) dispatch?.(state.tr.setSelection(selection).scrollIntoView());
     return true;
@@ -164,8 +169,7 @@ function moveToDefinitionLineSide(side: -1 | 1, extend = false): Command {
     const position = selection instanceof TextSelection ? DefinitionPosition.at(selection.$head) : null;
     if (!position) return false;
     const edge = side < 0 ? position.fields[0]!.start : position.fields.at(-1)!.end;
-    dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, extend ? selection.anchor : edge,
-      edge)).scrollIntoView());
+    dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, extend ? selection.anchor : edge, edge)).scrollIntoView());
     return true;
   };
 }
@@ -248,8 +252,10 @@ export function joinDefinitionForward(state: EditorState, context: TextblockCont
 
 /** Enter at a nonempty label's start opens a paragraph above and keeps the label's caret. */
 function breakBeforeDefinition(state: EditorState, context: TextblockContext): Transaction | null {
-  if (!inField(context) || context.$from.index(context.linkDefinition) !== 0 ||
-      !context.isAtStart || context.textblock.content.size === 0) return null;
+  if (
+    !inField(context) || context.$from.index(context.linkDefinition) !== 0 ||
+    !context.isAtStart || context.textblock.content.size === 0
+  ) return null;
   const position = context.$from.before(context.linkDefinition);
   const tr = state.tr;
   insert(tr, position, state.schema.nodes.paragraph, {});
@@ -268,14 +274,10 @@ function dissolve(state: EditorState, pos: number, node: Node): Transaction {
   ];
   const title = node.maybeChild(2);
   if (title) {
-    text.push({ kind: 'text', text: frames[2]!.before },
-      { kind: 'range', from: start + destination.nodeSize, to: start + destination.nodeSize + title.content.size },
-      { kind: 'text', text: frames[2]!.after });
+    text.push({ kind: 'text', text: frames[2]!.before }, { kind: 'range', from: start + destination.nodeSize, to: start + destination.nodeSize + title.content.size }, { kind: 'text', text: frames[2]!.after });
   }
   const tr = state.tr;
-  mapTextSelection(tr,
-    range => reshape(tr, pos, pos + node.nodeSize,
-      [{ kind: 'text', type: state.schema.nodes.paragraph, meaning: {}, text }], range));
+  mapTextSelection(tr, range => reshape(tr, pos, pos + node.nodeSize, [{ kind: 'text', type: state.schema.nodes.paragraph, meaning: {}, text }], range));
   return caret(tr, pos, 0);
 }
 
@@ -402,8 +404,10 @@ class DefinitionFieldView implements NodeView {
   private render(): void {
     const position = this.getPos();
     if (position === undefined) return;
-    if (this.opening.parentNode !== this.dom || this.contentDOM.parentNode !== this.dom ||
-        this.closing.parentNode !== this.dom) {
+    if (
+      this.opening.parentNode !== this.dom || this.contentDOM.parentNode !== this.dom ||
+      this.closing.parentNode !== this.dom
+    ) {
       this.dom.replaceChildren(this.opening, this.contentDOM, this.closing);
     }
     if (this.footnote || this.role === 'head') {

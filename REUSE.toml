@@ -1,7 +1,7 @@
 version = 1
 
 [[annotations]]
-path = ["package.json", "tsconfig.json", "tsconfig.build.json", ".gitignore", "README.md", "CHANGELOG.md"]
+path = ["package.json", "pnpm-workspace.yaml", "tsconfig.json", "tsconfig.build.json", ".gitignore", "README.md", "CHANGELOG.md"]
 SPDX-FileCopyrightText = "Kk Shinkai <i@shinkai.moe>"
 SPDX-License-Identifier = "MPL-2.0"
 

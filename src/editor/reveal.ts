@@ -5,18 +5,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { DOMNode } from './dom.js';
 import type { Node } from 'prosemirror-model';
-import {
-  Plugin, PluginKey, TextSelection, type EditorState, type StateField,
-  type Transaction
-} from 'prosemirror-state';
+import { type EditorState, Plugin, PluginKey, type StateField, TextSelection, type Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import { keepsFormattedSourceRendered } from '../schema/format.js';
 import { focusKey } from '../state/input.js';
-import { normalizationKey, revealing, type Extent, type Revealing } from '../state/normalization.js';
+import { type Extent, normalizationKey, type Revealing, revealing } from '../state/normalization.js';
 import { schema } from '../types/schema.js';
 import { decorateBlocks, updateBlockDecorations } from './decoration.js';
+import type { DOMNode } from './dom.js';
 
 /** A meta character: one that belongs to how something is written, not to what it says. */
 export const META = 'md-meta';
@@ -32,8 +29,7 @@ const ATX_CLOSING = 'md-atx-closing';
 export const CAPSULE_START = 'md-capsule-start';
 
 /** Every class this family paints with. Copies of the painted page read this list. */
-export const presentationClasses: readonly string[] = [META, REVEALED, CONCEALED, ATX_CLOSING,
-  CAPSULE_START];
+export const presentationClasses: readonly string[] = [META, REVEALED, CONCEALED, ATX_CLOSING, CAPSULE_START];
 
 /** The current source painting and the geometry retained by a pointer gesture. */
 export interface SourcePresentation {
@@ -117,8 +113,7 @@ class Gesture {
   ) {}
 
   map(transaction: Transaction): Gesture {
-    return new Gesture(this.id, this.origin.map(transaction.mapping, transaction.doc),
-      mapRange(this.selection, transaction));
+    return new Gesture(this.id, this.origin.map(transaction.mapping, transaction.doc), mapRange(this.selection, transaction));
   }
 }
 
@@ -167,19 +162,22 @@ function drawSource(
   const ranges: Extent[] = [];
   for (const constituent of visible.constituents) {
     for (const range of constituent.meta) {
-      if (range.from >= position && range.to <= end &&
-          !ranges.some(other => other.from === range.from && other.to === range.to)) ranges.push(range);
+      if (
+        range.from >= position && range.to <= end &&
+        !ranges.some(other => other.from === range.from && other.to === range.to)
+      ) ranges.push(range);
     }
   }
   const decorations = ranges.sort((a, b) => a.from - b.from || a.to - b.to)
     .map(range => Decoration.inline(range.from, range.to, { class: REVEALED }));
   const head = editing?.$head;
-  if (!head || focusKey.getState(state)?.focused === false || head.pos < position || head.pos >= end ||
-      head.parent.type !== schema.nodes.heading || head.parent.attrs.form !== 'atx') return decorations;
+  if (
+    !head || focusKey.getState(state)?.focused === false || head.pos < position || head.pos >= end ||
+    head.parent.type !== schema.nodes.heading || head.parent.attrs.form !== 'atx'
+  ) return decorations;
   head.parent.forEach((child, offset) => {
     if (!schema.marks.atxClosingSequence.isInSet(child.marks)) return;
-    decorations.push(Decoration.inline(head.start() + offset, head.start() + offset + child.nodeSize,
-      { class: ATX_CLOSING }));
+    decorations.push(Decoration.inline(head.start() + offset, head.start() + offset + child.nodeSize, { class: ATX_CLOSING }));
   });
   return decorations;
 }

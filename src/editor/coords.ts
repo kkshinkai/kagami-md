@@ -17,10 +17,9 @@ export function localScale(host: HTMLElement) {
       (style.boxSizing === 'border-box'
         ? 0
         : sides.reduce(
-            (sum, side) =>
-              sum + parseFloat(style[`padding${side}`]) + parseFloat(style[`border${side}Width`]),
-            0,
-          ))
+          (sum, side) => sum + parseFloat(style[`padding${side}`]) + parseFloat(style[`border${side}Width`]),
+          0,
+        ))
     );
   };
   // offsetWidth/Height round to integer CSS pixels. Dividing a fractional layout height by
@@ -38,7 +37,7 @@ export function overlayPoint(host: HTMLElement, x: number, y: number) {
   };
 }
 /** Convert a point in the host's scrolled padding box to viewport coordinates. */
-export function viewportPoint(host: HTMLElement, point: { x: number; y: number }) {
+export function viewportPoint(host: HTMLElement, point: { x: number; y: number; }) {
   const origin = host.getBoundingClientRect();
   const scale = localScale(host);
   const style = host.ownerDocument.defaultView!.getComputedStyle(host);
@@ -119,9 +118,9 @@ export interface Rect {
 }
 export function unionRects(rects: readonly Rect[]): Rect {
   return {
-    left: Math.min(...rects.map((r) => r.left)),
-    right: Math.max(...rects.map((r) => r.right)),
-    top: Math.min(...rects.map((r) => r.top)),
-    bottom: Math.max(...rects.map((r) => r.bottom)),
+    left: Math.min(...rects.map(r => r.left)),
+    right: Math.max(...rects.map(r => r.right)),
+    top: Math.min(...rects.map(r => r.top)),
+    bottom: Math.max(...rects.map(r => r.bottom)),
   };
 }

@@ -25,7 +25,7 @@ import { WidgetController } from './widget.js';
 /** Normalize any thrown value into a pure-JSON `KagamiMD.ErrorEvent`. */
 function normalizeError(error: unknown): KagamiMD.ErrorEvent {
   if (error instanceof Error) {
-    const result: { message: string; name?: string; stack?: string } = {
+    const result: { message: string; name?: string; stack?: string; } = {
       message: error.message,
     };
     if (error.name) result.name = error.name;
@@ -141,21 +141,24 @@ export class KagamiMD extends AbstractDisposable {
       this.state.attachView(this);
       this._register(this.state.onDidChangeContent(event => this._onDidChangeContent.fire(event)));
       const editor = this;
-      const view = new EditorView({ mount: content }, {
-        state: this.state.editorState,
-        plugins: this.state.plugins.view(this),
-        editable: () => !this.readOnlyValue,
-        dispatchTransaction(transaction) {
-          if (editor.destroyed) return;
-          try {
-            prepareClipboard(this.state, transaction);
-            prepareInput(this.state, transaction);
-            editor.state.applyTransaction(transaction, this.state);
-          } catch (error) {
-            editor.reportError(error);
-          }
+      const view = new EditorView(
+        { mount: content },
+        {
+          state: this.state.editorState,
+          plugins: this.state.plugins.view(this),
+          editable: () => !this.readOnlyValue,
+          dispatchTransaction(transaction) {
+            if (editor.destroyed) return;
+            try {
+              prepareClipboard(this.state, transaction);
+              prepareInput(this.state, transaction);
+              editor.state.applyTransaction(transaction, this.state);
+            } catch (error) {
+              editor.reportError(error);
+            }
+          },
         },
-      });
+      );
       if (this.destroyed) {
         view.destroy();
         throw new Error('Editor was disposed during construction');
@@ -165,7 +168,9 @@ export class KagamiMD extends AbstractDisposable {
       this.dom.addEventListener(connectionEvent, this.connectionChanged);
       parent?.appendChild(this.dom);
     } catch (error) {
-      try { this.dispose(); } catch { /* Preserve the construction error. */ }
+      try {
+        this.dispose();
+      } catch { /* Preserve the construction error. */ }
       throw error;
     }
   }
@@ -302,7 +307,11 @@ export class KagamiMD extends AbstractDisposable {
     this.destroying = true;
     const errors: unknown[] = [];
     const clean = (action: () => void) => {
-      try { action(); } catch (error) { errors.push(error); }
+      try {
+        action();
+      } catch (error) {
+        errors.push(error);
+      }
     };
     const view = this.view;
     for (const detach of this.detachHandlers) clean(detach);
@@ -352,7 +361,7 @@ export namespace KagamiMD {
   export type JSONValue =
     | JSONPrimitive
     | readonly JSONValue[]
-    | { readonly [key: string]: JSONValue };
+    | { readonly [key: string]: JSONValue; };
 
   /** Pure-JSON viewport rectangle. */
   export interface Rect {
@@ -385,18 +394,18 @@ export namespace KagamiMD {
       readonly readOnly?: boolean;
       /** Draw text selection highlights instead of native highlights. Defaults to false. */
       readonly drawnSelection?: boolean;
-      readonly link?: { readonly click?: ClickMode };
-      readonly tag?: { readonly click?: ClickMode };
-      readonly wikilink?: { readonly click?: ClickMode };
+      readonly link?: { readonly click?: ClickMode; };
+      readonly tag?: { readonly click?: ClickMode; };
+      readonly wikilink?: { readonly click?: ClickMode; };
     }
   }
 
   /** Options accepted by `new KagamiMD(parent, spec)` when creating a standalone editor. Every field may be left out. */
   export interface Spec extends Omit<State.Spec, 'tag' | 'wikilink'>, Omit<View.Spec, 'tag' | 'wikilink'> {
     /** Enable `#tag` syntax when an object is given; `null` or omission disables it. */
-    readonly tag?: { readonly click?: ClickMode } | null;
+    readonly tag?: { readonly click?: ClickMode; } | null;
     /** Enable `[[wikilink]]` syntax when an object is given; `null` or omission disables it. */
-    readonly wikilink?: { readonly click?: ClickMode } | null;
+    readonly wikilink?: { readonly click?: ClickMode; } | null;
   }
 
   /** The document owner, defined once in the state subsystem. */
@@ -408,42 +417,42 @@ export namespace KagamiMD {
   /** One expanded block control or one live inline trigger coordinated by the host. */
   export type WidgetState =
     | {
-        readonly type: 'control';
-        readonly controlId: number;
-        readonly controlsId?: string;
-        readonly keys?: readonly string[];
-      }
+      readonly type: 'control';
+      readonly controlId: number;
+      readonly controlsId?: string;
+      readonly keys?: readonly string[];
+    }
     | {
-        readonly type: 'trigger';
-        readonly triggerId: number;
-        readonly keys?: readonly string[];
-      };
+      readonly type: 'trigger';
+      readonly triggerId: number;
+      readonly keys?: readonly string[];
+    };
 
   /** Active inline syntax trigger at the caret, discriminated by `type`. */
   export type Trigger =
     | {
-        readonly type: 'tag';
-        readonly id: number;
-        readonly range: EditorRange;
-        readonly query: string;
-        readonly rect: Rect;
-      }
+      readonly type: 'tag';
+      readonly id: number;
+      readonly range: EditorRange;
+      readonly query: string;
+      readonly rect: Rect;
+    }
     | {
-        readonly type: 'wikilink';
-        readonly id: number;
-        readonly range: EditorRange;
-        readonly embed: boolean;
-        readonly query: string;
-        readonly alias: string | null;
-        readonly rect: Rect;
-      }
+      readonly type: 'wikilink';
+      readonly id: number;
+      readonly range: EditorRange;
+      readonly embed: boolean;
+      readonly query: string;
+      readonly alias: string | null;
+      readonly rect: Rect;
+    }
     | {
-        readonly type: 'callout';
-        readonly id: number;
-        readonly range: EditorRange;
-        readonly query: string;
-        readonly rect: Rect;
-      };
+      readonly type: 'callout';
+      readonly id: number;
+      readonly range: EditorRange;
+      readonly query: string;
+      readonly rect: Rect;
+    };
 
   /** One language label offered by {@link KagamiMD.codeBlockLanguages}. */
   export interface CodeBlockLanguageChoice {
@@ -466,12 +475,12 @@ export namespace KagamiMD {
   /** A scalar value or a collection with its current YAML layout. */
   export type FrontmatterEntryValue =
     | {
-        readonly type: 'string' | 'number' | 'boolean' | 'null';
-      }
+      readonly type: 'string' | 'number' | 'boolean' | 'null';
+    }
     | {
-        readonly type: 'array' | 'object';
-        readonly layout: 'flow' | 'block' | 'empty-flow';
-      };
+      readonly type: 'array' | 'object';
+      readonly layout: 'flow' | 'block' | 'empty-flow';
+    };
 
   /** A GFM column alignment, or `'default'` when the delimiter cell sets none. */
   export type TableAlign = 'default' | 'left' | 'center' | 'right';
@@ -479,45 +488,45 @@ export namespace KagamiMD {
   /** Pure-JSON event emitted when an in-canvas block control is clicked. */
   export type ControlClickEvent =
     | {
-        readonly type: 'code-block-language';
-        readonly controlId: number;
-        readonly pos: EditorLoc;
-        readonly rect: Rect;
-        readonly language: string;
-      }
+      readonly type: 'code-block-language';
+      readonly controlId: number;
+      readonly pos: EditorLoc;
+      readonly rect: Rect;
+      readonly language: string;
+    }
     | {
-        readonly type: 'callout-type';
-        readonly controlId: number;
-        readonly pos: EditorLoc;
-        readonly rect: Rect;
-        readonly calloutType: CalloutType;
-      }
+      readonly type: 'callout-type';
+      readonly controlId: number;
+      readonly pos: EditorLoc;
+      readonly rect: Rect;
+      readonly calloutType: CalloutType;
+    }
     | {
-        readonly type: 'frontmatter-entry';
-        readonly controlId: number;
-        readonly pos: EditorLoc;
-        readonly rect: Rect;
-        readonly entryType: 'property' | 'item';
-        readonly value: FrontmatterEntryValue;
-        readonly convertibleTo: readonly FrontmatterValueType[];
-      }
+      readonly type: 'frontmatter-entry';
+      readonly controlId: number;
+      readonly pos: EditorLoc;
+      readonly rect: Rect;
+      readonly entryType: 'property' | 'item';
+      readonly value: FrontmatterEntryValue;
+      readonly convertibleTo: readonly FrontmatterValueType[];
+    }
     | {
-        readonly type: 'table-row';
-        readonly controlId: number;
-        readonly pos: EditorLoc;
-        readonly rect: Rect;
-        readonly index: number;
-        readonly count: number;
-      }
+      readonly type: 'table-row';
+      readonly controlId: number;
+      readonly pos: EditorLoc;
+      readonly rect: Rect;
+      readonly index: number;
+      readonly count: number;
+    }
     | {
-        readonly type: 'table-column';
-        readonly controlId: number;
-        readonly pos: EditorLoc;
-        readonly rect: Rect;
-        readonly index: number;
-        readonly count: number;
-        readonly align: TableAlign;
-      };
+      readonly type: 'table-column';
+      readonly controlId: number;
+      readonly pos: EditorLoc;
+      readonly rect: Rect;
+      readonly index: number;
+      readonly count: number;
+      readonly align: TableAlign;
+    };
 
   /** Geometry update or detachment notification for the currently expanded control anchor. */
   export interface AnchorChangeEvent {
@@ -528,27 +537,27 @@ export namespace KagamiMD {
   /** Pure-JSON keystroke intercepted under the active widget's borrowed keys. */
   export type InterceptedKeyEvent =
     | {
-        readonly type: 'control';
-        readonly controlId: number;
-        readonly key: string;
-        readonly code: string;
-        readonly shiftKey: boolean;
-        readonly ctrlKey: boolean;
-        readonly altKey: boolean;
-        readonly metaKey: boolean;
-        readonly repeat: boolean;
-      }
+      readonly type: 'control';
+      readonly controlId: number;
+      readonly key: string;
+      readonly code: string;
+      readonly shiftKey: boolean;
+      readonly ctrlKey: boolean;
+      readonly altKey: boolean;
+      readonly metaKey: boolean;
+      readonly repeat: boolean;
+    }
     | {
-        readonly type: 'trigger';
-        readonly triggerId: number;
-        readonly key: string;
-        readonly code: string;
-        readonly shiftKey: boolean;
-        readonly ctrlKey: boolean;
-        readonly altKey: boolean;
-        readonly metaKey: boolean;
-        readonly repeat: boolean;
-      };
+      readonly type: 'trigger';
+      readonly triggerId: number;
+      readonly key: string;
+      readonly code: string;
+      readonly shiftKey: boolean;
+      readonly ctrlKey: boolean;
+      readonly altKey: boolean;
+      readonly metaKey: boolean;
+      readonly repeat: boolean;
+    };
 
   /** Focus transition on the editor view. */
   export interface FocusChangeEvent {
@@ -557,9 +566,9 @@ export namespace KagamiMD {
 
   /** Document reference pointing to an external destination, another page, or a tag. */
   export type Reference =
-    | { readonly type: 'link'; readonly destination: string }
-    | { readonly type: 'wikilink'; readonly destination: string; readonly alias: string | null }
-    | { readonly type: 'tag'; readonly tag: string };
+    | { readonly type: 'link'; readonly destination: string; }
+    | { readonly type: 'wikilink'; readonly destination: string; readonly alias: string | null; }
+    | { readonly type: 'tag'; readonly tag: string; };
 
   /** Pure-JSON event emitted when an active link, wikilink, or tag reference is clicked. */
   export type ReferenceClickEvent = Reference & {
@@ -567,12 +576,12 @@ export namespace KagamiMD {
   };
 
   /** Headless document target addressed by editor offset. */
-  export type DocumentTarget = { readonly type: 'pos'; readonly pos: EditorLoc };
+  export type DocumentTarget = { readonly type: 'pos'; readonly pos: EditorLoc; };
 
   /** Mounted view block target addressed either by live `controlId` or explicit `pos`. */
   export type BlockTarget =
     | DocumentTarget
-    | { readonly type: 'control'; readonly controlId: number };
+    | { readonly type: 'control'; readonly controlId: number; };
 
   /** Headless table row or column target addressed by table offset, axis, and zero-based index. */
   export type DocumentTableAxisTarget = {
@@ -585,7 +594,7 @@ export namespace KagamiMD {
   /** Mounted table row or column target addressed either by live handle `controlId` or explicit coordinates. */
   export type TableAxisTarget =
     | DocumentTableAxisTarget
-    | { readonly type: 'control'; readonly controlId: number };
+    | { readonly type: 'control'; readonly controlId: number; };
 
   /** Headless table column target addressed by table offset and zero-based column index. */
   export type DocumentTableColumnTarget = {
@@ -597,7 +606,7 @@ export namespace KagamiMD {
   /** Mounted table column target addressed either by live column handle `controlId` or explicit coordinates. */
   export type TableColumnTarget =
     | DocumentTableColumnTarget
-    | { readonly type: 'control'; readonly controlId: number };
+    | { readonly type: 'control'; readonly controlId: number; };
 
   /** Shared document and view operations parameterized by headless vs mounted targets. */
   type SharedCommand<
@@ -605,19 +614,19 @@ export namespace KagamiMD {
     Axis extends TableAxisTarget,
     Column extends TableColumnTarget,
   > =
-    | { readonly type: 'replace-text'; readonly range: EditorRange; readonly text: string }
-    | { readonly type: 'set-code-block-language'; readonly target: Block; readonly language: string }
-    | { readonly type: 'set-callout-type'; readonly target: Block; readonly calloutType: CalloutType }
-    | { readonly type: 'convert-callout-to-quote'; readonly target: Block }
-    | { readonly type: 'set-frontmatter-value-type'; readonly target: Block; readonly valueType: FrontmatterValueType }
-    | { readonly type: 'set-frontmatter-flow'; readonly target: Block; readonly flow: boolean }
-    | { readonly type: 'insert-frontmatter-entry'; readonly target: Block; readonly side: 'before' | 'after' }
-    | { readonly type: 'move-frontmatter-entry'; readonly target: Block; readonly side: 'before' | 'after' }
-    | { readonly type: 'delete-frontmatter-entry'; readonly target: Block }
-    | { readonly type: 'insert-table-axis'; readonly target: Axis; readonly side: 'before' | 'after' }
-    | { readonly type: 'move-table-axis'; readonly target: Axis; readonly toIndex: number }
-    | { readonly type: 'delete-table-axis'; readonly target: Axis }
-    | { readonly type: 'set-table-column-align'; readonly target: Column; readonly align: TableAlign };
+    | { readonly type: 'replace-text'; readonly range: EditorRange; readonly text: string; }
+    | { readonly type: 'set-code-block-language'; readonly target: Block; readonly language: string; }
+    | { readonly type: 'set-callout-type'; readonly target: Block; readonly calloutType: CalloutType; }
+    | { readonly type: 'convert-callout-to-quote'; readonly target: Block; }
+    | { readonly type: 'set-frontmatter-value-type'; readonly target: Block; readonly valueType: FrontmatterValueType; }
+    | { readonly type: 'set-frontmatter-flow'; readonly target: Block; readonly flow: boolean; }
+    | { readonly type: 'insert-frontmatter-entry'; readonly target: Block; readonly side: 'before' | 'after'; }
+    | { readonly type: 'move-frontmatter-entry'; readonly target: Block; readonly side: 'before' | 'after'; }
+    | { readonly type: 'delete-frontmatter-entry'; readonly target: Block; }
+    | { readonly type: 'insert-table-axis'; readonly target: Axis; readonly side: 'before' | 'after'; }
+    | { readonly type: 'move-table-axis'; readonly target: Axis; readonly toIndex: number; }
+    | { readonly type: 'delete-table-axis'; readonly target: Axis; }
+    | { readonly type: 'set-table-column-align'; readonly target: Column; readonly align: TableAlign; };
 
   /** Pure-JSON document commands runnable headlessly on {@link KagamiState.execute}. */
   export type DocumentCommand = SharedCommand<DocumentTarget, DocumentTableAxisTarget, DocumentTableColumnTarget>;
@@ -626,12 +635,12 @@ export namespace KagamiMD {
   export type Command =
     | SharedCommand<BlockTarget, TableAxisTarget, TableColumnTarget>
     | {
-        readonly type: 'apply-trigger';
-        readonly triggerId: number;
-        readonly value: string;
-      }
+      readonly type: 'apply-trigger';
+      readonly triggerId: number;
+      readonly value: string;
+    }
     | {
-        readonly type: 'dismiss-trigger';
-        readonly triggerId: number;
-      };
+      readonly type: 'dismiss-trigger';
+      readonly triggerId: number;
+    };
 }

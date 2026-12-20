@@ -14,13 +14,16 @@ const elementName = 'kagami-markdown-editor';
 export function createEditorElement(document: Document): HTMLElement {
   const window = document.defaultView!;
   if (!window.customElements.get(elementName)) {
-    window.customElements.define(elementName, class extends window.HTMLElement {
-      private changed() { this.dispatchEvent(new window.Event(connectionEvent)); }
-      connectedCallback() { this.changed(); }
-      disconnectedCallback() { this.changed(); }
-      adoptedCallback() { this.changed(); }
-      connectedMoveCallback() { this.changed(); }
-    });
+    window.customElements.define(
+      elementName,
+      class extends window.HTMLElement {
+        private changed() { this.dispatchEvent(new window.Event(connectionEvent)); }
+        connectedCallback() { this.changed(); }
+        disconnectedCallback() { this.changed(); }
+        adoptedCallback() { this.changed(); }
+        connectedMoveCallback() { this.changed(); }
+      },
+    );
   }
   const element = document.createElement(elementName);
   element.className = 'markdown-editor';

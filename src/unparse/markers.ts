@@ -12,12 +12,18 @@ import type { ListPattern, Opening } from './unparsed.js';
 export function markerPattern(marker: string): ListPattern {
   const punctuation = marker.charAt(marker.length - 1);
   switch (punctuation) {
-    case '-': return 'dash';
-    case '*': return 'asterisk';
-    case '+': return 'plusSign';
-    case '.': return 'decimalDot';
-    case ')': return 'decimalRightParenthesis';
-    default: throw new RangeError('Invalid list marker');
+    case '-':
+      return 'dash';
+    case '*':
+      return 'asterisk';
+    case '+':
+      return 'plusSign';
+    case '.':
+      return 'decimalDot';
+    case ')':
+      return 'decimalRightParenthesis';
+    default:
+      throw new RangeError('Invalid list marker');
   }
 }
 

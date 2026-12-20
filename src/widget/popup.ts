@@ -235,8 +235,10 @@ export class Popup extends AbstractDisposable {
   }
 
   private _focusOpener(): void {
-    if (isFocusable(this._opener) && this._opener !== this._document.body &&
-        this._opener !== this._document.documentElement && this._opener.isConnected) {
+    if (
+      isFocusable(this._opener) && this._opener !== this._document.body &&
+      this._opener !== this._document.documentElement && this._opener.isConnected
+    ) {
       this._opener.focus();
       if (activeElement(this._opener, this._document) === this._opener) return;
     }
@@ -286,8 +288,10 @@ export class Popup extends AbstractDisposable {
     if (path.some(target => isNode(target) && this.contains(target))) return;
     if (!this._anchorElement) {
       const rect = this._anchorRect;
-      if (rect && event.clientX >= rect.x && event.clientX <= rect.x + rect.width &&
-          event.clientY >= rect.y && event.clientY <= rect.y + rect.height) return;
+      if (
+        rect && event.clientX >= rect.x && event.clientX <= rect.x + rect.width &&
+        event.clientY >= rect.y && event.clientY <= rect.y + rect.height
+      ) return;
     }
     this.close('outside');
   };
@@ -345,10 +349,14 @@ function place(measured: Measurement, options: Popup.Options): Position {
 /** Aligns the popup along one side of its anchor. */
 function along(start: number, end: number, size: number, align: Popup.Align): number {
   switch (align) {
-    case 'start': return start;
-    case 'center': return (start + end - size) / 2;
-    case 'end': return end - size;
-    default: return align satisfies never;
+    case 'start':
+      return start;
+    case 'center':
+      return (start + end - size) / 2;
+    case 'end':
+      return end - size;
+    default:
+      return align satisfies never;
   }
 }
 

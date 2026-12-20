@@ -8,7 +8,7 @@
 /**
  * A tag, `#a` and `#a/b`: a `#` at a boundary followed by the longest run of name
  * characters, holding at least one character that is neither a number nor `/`. Kagami's
- * own, as [Tags](../../../../private-docs/rules/tags.md) decides. A name holds Unicode
+ * own, as private-docs/rules/tags.md decides. A name holds Unicode
  * letters, numbers and combining marks, `_` and `-` (the dialect's `tagName`), and `/`.
  * Nothing closes a tag; the first character outside the name ends it.
  */

@@ -7,15 +7,15 @@
 
 import katex from 'katex';
 import type { Node } from 'prosemirror-model';
-import { Plugin, PluginKey, TextSelection, type Command, type EditorState } from 'prosemirror-state';
+import { type Command, type EditorState, Plugin, PluginKey, TextSelection } from 'prosemirror-state';
 import { Decoration, DecorationSet, type ViewMutationRecord } from 'prosemirror-view';
-import { convert, insert } from '../transform/transform.js';
+import { type BlockView, type HandleTarget, registerBlockView } from '../editor/blockview.js';
 import { decorateBlocks, updateBlockDecorations } from '../editor/decoration.js';
-import { registerBlockView, type BlockView, type HandleTarget } from '../editor/blockview.js';
 import { PluginDesc } from '../editor/plugin.js';
-import { renderedSourceInteraction, registerRenderedSource } from '../editor/renderedsource.js';
-import { CONCEALED, REVEALED, standIn, revealState, type SourcePresentation } from '../editor/reveal.js';
+import { registerRenderedSource, renderedSourceInteraction } from '../editor/renderedsource.js';
+import { CONCEALED, REVEALED, revealState, type SourcePresentation, standIn } from '../editor/reveal.js';
 import { isRevealed, type Revealing } from '../state/normalization.js';
+import { convert, insert } from '../transform/transform.js';
 
 /** Render TeX beside its editable source and provide math-block editing commands. */
 export function math(): PluginDesc[] {
@@ -59,15 +59,16 @@ function mathPresentation(): Plugin<MathPresentation> {
     state: {
       init(config, state) {
         const value = source.init(config, state);
-        const previews = decorateBlocks(state.doc,
-          (node, position) => drawPreviews(node, position, value.decorations));
+        const previews = decorateBlocks(state.doc, (node, position) => drawPreviews(node, position, value.decorations));
         return { ...value, previews };
       },
       apply(tr, value, before, state) {
         const next = source.apply(tr, value, before, state);
         const refresh: decorateBlocks.Range[] = [];
-        if (value.decorations !== next.decorations || value.selection?.from !== next.selection?.from ||
-            value.selection?.to !== next.selection?.to) {
+        if (
+          value.decorations !== next.decorations || value.selection?.from !== next.selection?.from ||
+          value.selection?.to !== next.selection?.to
+        ) {
           if (value.selection) {
             const from = tr.mapping.map(value.selection.from, -1);
             const to = tr.mapping.map(value.selection.to, 1);
@@ -78,8 +79,7 @@ function mathPresentation(): Plugin<MathPresentation> {
             refresh.push({ from: next.selection.to, to: next.selection.to });
           }
         }
-        const previews = updateBlockDecorations(value.previews, tr,
-          (node, position) => drawPreviews(node, position, next.decorations), refresh);
+        const previews = updateBlockDecorations(value.previews, tr, (node, position) => drawPreviews(node, position, next.decorations), refresh);
         return { ...next, previews };
       },
     },
@@ -121,8 +121,10 @@ export const enterMath: Command = (state, dispatch, view) => {
   if (!inMath(state)) return false;
   const selection = state.selection;
   const parent = selection.$from.parent;
-  if (selection.empty && selection.$from.parentOffset === parent.content.size &&
-      (!parent.content.size || parent.textContent.endsWith('\n'))) return exitMath(state, dispatch, view);
+  if (
+    selection.empty && selection.$from.parentOffset === parent.content.size &&
+    (!parent.content.size || parent.textContent.endsWith('\n'))
+  ) return exitMath(state, dispatch, view);
   return insertMathText('\n')(state, dispatch, view);
 };
 
@@ -199,9 +201,12 @@ function readFormulas(node: Node, start: number, result: MathFormula[]): void {
     const bodyFrom = value.bodyFrom < 0 ? value.to : value.bodyFrom;
     const bodyTo = value.bodyTo < 0 ? bodyFrom : value.bodyTo;
     result.push({
-      from: start + value.from, to: start + value.to,
-      bodyFrom: start + bodyFrom, bodyTo: start + bodyTo,
-      delimiter: node.textBetween(value.from, bodyFrom, '', '\n'), value: value.value,
+      from: start + value.from,
+      to: start + value.to,
+      bodyFrom: start + bodyFrom,
+      bodyTo: start + bodyTo,
+      delimiter: node.textBetween(value.from, bodyFrom, '', '\n'),
+      value: value.value,
     });
   }
 }
@@ -286,8 +291,7 @@ class MathSource {
 }
 
 /** Block source is visible throughout a selected range; only its changed coverage is redrawn. */
-function selectedBlocks(before: decorateBlocks.Range | null,
-  after: decorateBlocks.Range | null): readonly decorateBlocks.Range[] {
+function selectedBlocks(before: decorateBlocks.Range | null, after: decorateBlocks.Range | null): readonly decorateBlocks.Range[] {
   if (!before) return after ? [after] : [];
   if (!after) return [before];
   return [
@@ -296,8 +300,7 @@ function selectedBlocks(before: decorateBlocks.Range | null,
   ];
 }
 
-function drawSource(node: Node, position: number, _state: EditorState, selection: TextSelection | null,
-  visible: Revealing): Decoration[] {
+function drawSource(node: Node, position: number, _state: EditorState, selection: TextSelection | null, visible: Revealing): Decoration[] {
   const source = new MathSource(selection, visible);
   source.read(node, position);
   return source.decorations;

@@ -8,9 +8,7 @@
 import type { Syntax } from '../syntax/index.js';
 
 /** Visit inline syntax together with its ancestors, allowing a visitor to prune a branch. */
-export function walkInline(nodes: readonly Syntax[],
-  visit: (node: Syntax, ancestors: readonly Syntax[]) => boolean | void,
-  ancestors: readonly Syntax[] = []): void {
+export function walkInline(nodes: readonly Syntax[], visit: (node: Syntax, ancestors: readonly Syntax[]) => boolean | void, ancestors: readonly Syntax[] = []): void {
   for (const node of nodes) {
     if (visit(node, ancestors) !== false) walkInline(node.getChildren(), visit, [...ancestors, node]);
   }

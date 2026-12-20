@@ -5,25 +5,23 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  HTMLBlockSyntax, HTMLTagBlockSyntax, ParagraphSyntax, type Parser,
-} from '../syntax/index.js';
 import type { Node } from 'prosemirror-model';
-import { Plugin, PluginKey, type EditorState, type TextSelection, type Transaction } from 'prosemirror-state';
+import { type EditorState, Plugin, PluginKey, type TextSelection, type Transaction } from 'prosemirror-state';
 import { Decoration, type EditorView } from 'prosemirror-view';
-import { convert, outerMargin, realize, update } from '../transform/transform.js';
-import { CONCEALED, standIn, revealState, type SourcePresentation } from '../editor/reveal.js';
 import { PluginDesc } from '../editor/plugin.js';
-import { BindingState } from '../state/bindings.js';
-import { getParser } from '../state/parser.js';
+import { CONCEALED, revealState, type SourcePresentation, standIn } from '../editor/reveal.js';
 import { fieldOptions, fieldSource } from '../parse/field.js';
-import { htmlTokens, type HTMLToken } from './htmlcolor.js';
 import { parseBlocks } from '../parse/parse.js';
+import { BindingState } from '../state/bindings.js';
 import { completedPhrasing, type CorrectionFields, type PhrasingUpdate } from '../state/correction.js';
-import { mapTextSelection } from '../state/selection.js';
-import { meaning } from '../state/meaning.js';
 import { activePending, setContent } from '../state/field.js';
+import { meaning } from '../state/meaning.js';
 import { isRevealed, type Revealing } from '../state/normalization.js';
+import { getParser } from '../state/parser.js';
+import { mapTextSelection } from '../state/selection.js';
+import { HTMLBlockSyntax, HTMLTagBlockSyntax, ParagraphSyntax, type Parser } from '../syntax/index.js';
+import { convert, outerMargin, realize, update } from '../transform/transform.js';
+import { type HTMLToken, htmlTokens } from './htmlcolor.js';
 import { htmlImages } from './image.js';
 
 /** Present parser-owned HTML and follow the block reading of edited HTML source. */
@@ -56,8 +54,7 @@ const presentationKey = new PluginKey<SourcePresentation>('html-source');
 class HTMLCorrection {
   readonly updates: PhrasingUpdate[] = [];
 
-  constructor(readonly transaction: Transaction, readonly parser: Parser,
-    readonly bindings: BindingState) {}
+  constructor(readonly transaction: Transaction, readonly parser: Parser, readonly bindings: BindingState) {}
 
   read(position: number): void {
     const tr = this.transaction;
@@ -69,8 +66,10 @@ class HTMLCorrection {
     const current = BindingState.after(this.bindings, tr);
     const blocks = this.parser.parseBlocks(text, { bindings: current });
     const first = blocks[0];
-    if (blocks.length === 1 && node.type === types.htmlBlock && first instanceof HTMLBlockSyntax &&
-        first.start + first.leading === margin.length && first.content === fieldSource(node)) return;
+    if (
+      blocks.length === 1 && node.type === types.htmlBlock && first instanceof HTMLBlockSyntax &&
+      first.start + first.leading === margin.length && first.content === fieldSource(node)
+    ) return;
     if (blocks.length === 1 && node.type === types.htmlTagBlock && first instanceof HTMLTagBlockSyntax) {
       const parsed = parseBlocks(blocks, text, tr.doc.type.schema).firstChild!;
       if (fieldSource(parsed) === fieldSource(node)) {
@@ -146,7 +145,9 @@ class HTMLColors {
       if (occurrence.lineBreak) {
         this.color(base, token.from, token.to, 'faint');
         this.decorations.push(standIn(base + token.to, lineBreak, {
-          side: -1, ignoreSelection: true, key: 'md-html-line-break',
+          side: -1,
+          ignoreSelection: true,
+          key: 'md-html-line-break',
         }));
       } else {
         this.token(token, base);
@@ -161,8 +162,7 @@ function lineBreak(view: EditorView): HTMLElement {
   return element;
 }
 
-function draw(node: Node, position: number, _state: EditorState, _selection: TextSelection | null,
-  visible: Revealing): Decoration[] {
+function draw(node: Node, position: number, _state: EditorState, _selection: TextSelection | null, visible: Revealing): Decoration[] {
   const colors = new HTMLColors(visible);
   colors.read(node, position);
   return colors.decorations;

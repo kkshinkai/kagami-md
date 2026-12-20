@@ -5,27 +5,24 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { isHistoryTransaction } from 'prosemirror-history';
 import { DOMParser, DOMSerializer, type Mark, type ParseRule, type Schema } from 'prosemirror-model';
-import { Plugin, Selection, TextSelection, type EditorState, type Transaction, type PluginView } from 'prosemirror-state';
+import { type EditorState, Plugin, type PluginView, Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import { tableEditingKey } from 'prosemirror-tables';
 import type { EditorView, MarkView, MarkViewConstructor } from 'prosemirror-view';
-import { normalizationKey, normalizeTextSelection } from '../state/normalization.js';
-import { selection, finishPointerSelection } from './selection.js';
-import { settlesPhrasing } from '../state/correction.js';
-import { pendingTrailingWhitespace } from '../state/trailingwhitespace.js';
-import {
-  canRunCommand, compositionCommit, compositionField, compositionKey, compositionPosition, compositionState, finishComposition,
-  focusField, focusKey, type CompositionChange, type CompositionState, type FocusState,
-} from '../state/input.js';
-import { typeFormattedText } from '../schema/mark.js';
 import { frontmatterInput } from '../schema/frontmatter.js';
-import { isHistoryTransaction } from 'prosemirror-history';
-import { sourceEditingSelection } from './reveal.js';
-import { schema } from '../types/schema.js';
+import { typeFormattedText } from '../schema/mark.js';
+import { settlesPhrasing } from '../state/correction.js';
+import { canRunCommand, type CompositionChange, compositionCommit, compositionField, compositionKey, compositionPosition, type CompositionState, compositionState, finishComposition, focusField, focusKey, type FocusState } from '../state/input.js';
+import { normalizationKey, normalizeTextSelection } from '../state/normalization.js';
+import { pendingTrailingWhitespace } from '../state/trailingwhitespace.js';
 import { remove } from '../transform/transform.js';
+import { schema } from '../types/schema.js';
 import type { DOMNode } from './dom.js';
 import type { KagamiMD } from './editor.js';
 import { PluginDesc, PluginRank } from './plugin.js';
+import { sourceEditingSelection } from './reveal.js';
+import { finishPointerSelection, selection } from './selection.js';
 
 /** Install the attached editor's native input, focus, pointer, and mark-reading lifetime. */
 export function input(): PluginDesc[] {
@@ -65,8 +62,10 @@ export function prepareInput(state: EditorState, tr: Transaction): void {
   typeFormattedText(state, tr);
   if (tr.docChanged || committing) frontmatterInput(state, tr);
   const pointer = normalizationKey.getState(state);
-  if (!tr.docChanged && tr.selectionSet && !pointer?.isPointerActive && !pointer?.isPointerSelecting &&
-      tr.selection instanceof TextSelection && !tr.selection.empty) {
+  if (
+    !tr.docChanged && tr.selectionSet && !pointer?.isPointerActive && !pointer?.isPointerSelecting &&
+    tr.selection instanceof TextSelection && !tr.selection.empty
+  ) {
     const normalized = normalizeTextSelection(tr.selection, sourceEditingSelection(state));
     if (normalized) tr.setSelection(normalized);
   }
@@ -74,8 +73,10 @@ export function prepareInput(state: EditorState, tr: Transaction): void {
 
 /** Route history keys pressed on noneditable document buttons through the native keymap. */
 export function routeHistoryKey(view: EditorView, event: KeyboardEvent): boolean {
-  if (!canRunCommand(view.state, view) || event.isComposing || event.keyCode === 229 || event.altKey ||
-      !(event.metaKey || event.ctrlKey) || !['z', 'y'].includes(event.key.toLowerCase())) return false;
+  if (
+    !canRunCommand(view.state, view) || event.isComposing || event.keyCode === 229 || event.altKey ||
+    !(event.metaKey || event.ctrlKey) || !['z', 'y'].includes(event.key.toLowerCase())
+  ) return false;
   const handled = !!view.someProp('handleKeyDown', handler => handler(view, event));
   if (handled) event.preventDefault();
   return handled;
@@ -101,10 +102,12 @@ export function focusInput(editor?: KagamiMD): Plugin<FocusState> {
   return new Plugin({
     key: focusKey,
     state: focusField,
-    props: { handleDOMEvents: {
-      focus: () => current?.focus() ?? false,
-      blur: () => current?.blur() ?? false,
-    } },
+    props: {
+      handleDOMEvents: {
+        focus: () => current?.focus() ?? false,
+        blur: () => current?.blur() ?? false,
+      },
+    },
     view: view => current = new FocusView(view, editor),
   });
 }
@@ -135,10 +138,16 @@ class CompositionView implements PluginView {
     const { view } = this;
     if (!view.editable || !ownsInput(view, event)) return;
     this.generation++;
-    view.dispatch(view.state.tr.setMeta('composition', true).setMeta('addToHistory', false)
-      .setMeta(compositionKey, {
-        action: 'start', activeTextblockPos: compositionPosition(view.state.selection),
-      } satisfies CompositionChange));
+    view.dispatch(
+      view.state.tr.setMeta('composition', true).setMeta('addToHistory', false)
+        .setMeta(
+          compositionKey,
+          {
+            action: 'start',
+            activeTextblockPos: compositionPosition(view.state.selection),
+          } satisfies CompositionChange,
+        ),
+    );
   };
 
   private end = (event: CompositionEvent): void => {
@@ -178,8 +187,10 @@ class FocusView implements PluginView {
 
   focus(): false {
     this.generation++;
-    this.view.dispatch(this.view.state.tr.setMeta(focusKey, { blurPending: false, focused: true })
-      .setMeta('addToHistory', false));
+    this.view.dispatch(
+      this.view.state.tr.setMeta(focusKey, { blurPending: false, focused: true })
+        .setMeta('addToHistory', false),
+    );
     return false;
   }
 
@@ -226,8 +237,10 @@ function releaseInput(view: EditorView): void {
 function settleBlur(view: EditorView): void {
   const state = view.state;
   const focus = focusKey.getState(state);
-  if (!focus?.focused && !focus?.blurPending && !settlesPhrasing(state.selection.$head, state) &&
-      !pendingTrailingWhitespace(state.selection.$head)) return;
+  if (
+    !focus?.focused && !focus?.blurPending && !settlesPhrasing(state.selection.$head, state) &&
+    !pendingTrailingWhitespace(state.selection.$head)
+  ) return;
   view.dispatch(state.tr.setMeta(focusKey, { blurPending: true, focused: false }));
 }
 
@@ -243,10 +256,14 @@ class MarkReader {
       const type = schema.marks[name]!;
       if (!type.spec.toDOM) continue;
       this.views[name] = (mark, view, inline) => this.draw(mark, view.dom.ownerDocument, inline);
-      rules.push({ tag: '*', mark: name, getAttrs: dom => {
-        const mark = this.drawn.get(dom as DOMNode);
-        return mark?.type === type ? mark.attrs : false;
-      } });
+      rules.push({
+        tag: '*',
+        mark: name,
+        getAttrs: dom => {
+          const mark = this.drawn.get(dom as DOMNode);
+          return mark?.type === type ? mark.attrs : false;
+        },
+      });
     }
     this.parser = new DOMParser(schema, [...rules, ...DOMParser.fromSchema(schema).rules]);
   }

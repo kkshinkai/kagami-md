@@ -5,24 +5,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  ATXHeadingSyntax, BlockQuoteSyntax, BulletListSyntax, CalloutSyntax, FencedCodeBlockSyntax,
-  FootnoteDefinitionSyntax, FrontMatterSyntax, HTMLBlockSyntax, HTMLTagBlockSyntax, IndentedCodeBlockSyntax,
-  LinkReferenceDefinitionSyntax, ListItemSyntax, MathBlockSyntax, OrderedListSyntax, ParagraphSyntax,
-  SetextHeadingSyntax, TableSyntax, ThematicBreakSyntax, type BlockSyntax,
-} from '../syntax/index.js';
-import { Closing, type ListPattern, type Opening, type Unparsed } from '../unparse/unparsed.js';
+import { ATXHeadingSyntax, BlockQuoteSyntax, type BlockSyntax, BulletListSyntax, CalloutSyntax, FencedCodeBlockSyntax, FootnoteDefinitionSyntax, FrontMatterSyntax, HTMLBlockSyntax, HTMLTagBlockSyntax, IndentedCodeBlockSyntax, LinkReferenceDefinitionSyntax, ListItemSyntax, MathBlockSyntax, OrderedListSyntax, ParagraphSyntax, SetextHeadingSyntax, TableSyntax, ThematicBreakSyntax } from '../syntax/index.js';
 import { after } from '../unparse/frames.js';
 import { frontMatterFence, opensAfterMarker } from '../unparse/markers.js';
+import { Closing, type ListPattern, type Opening, type Unparsed } from '../unparse/unparsed.js';
 
 /** Edges belong to the body read from the file, before editor spelling can change. */
-export function readBody(node: BlockSyntax | FrontMatterSyntax, text: string,
-  pattern: ListPattern | null = null): Unparsed {
+export function readBody(node: BlockSyntax | FrontMatterSyntax, text: string, pattern: ListPattern | null = null): Unparsed {
   const body = text.slice(node.bodyStart, node.bodyEnd);
   const edges = readEdges(node, 0, pattern);
   // A first line that can stand at the start of a file records the front matter fence it is.
-  if (edges.opening && (node instanceof ThematicBreakSyntax || node instanceof ParagraphSyntax ||
-    node instanceof SetextHeadingSyntax))
+  if (
+    edges.opening && (node instanceof ThematicBreakSyntax || node instanceof ParagraphSyntax ||
+      node instanceof SetextHeadingSyntax)
+  )
     edges.opening = { ...edges.opening, frontMatter: frontMatterFence(body) };
   return { body, ...edges };
 }
@@ -34,8 +30,7 @@ interface Edges {
 }
 
 /** Follow the first and last children of containers to their exposed edges. */
-function readEdges(node: BlockSyntax | FrontMatterSyntax, column: number,
-  pattern: ListPattern | null = null): Edges {
+function readEdges(node: BlockSyntax | FrontMatterSyntax, column: number, pattern: ListPattern | null = null): Edges {
   if (node instanceof FrontMatterSyntax)
     return { opening: opening('thematicBreak', true, column), closing: Closing.none };
   const at = column + node.spelling.spacesBeforeBlock;
@@ -54,7 +49,7 @@ function readEdges(node: BlockSyntax | FrontMatterSyntax, column: number,
     const fence = node instanceof FencedCodeBlockSyntax ? node.spelling.fence : node.spelling;
     return {
       opening: opening('fence', true, at),
-      closing: { ...Closing.none, leaf: fence.closingFence === null ? 'fence' : 'none' }
+      closing: { ...Closing.none, leaf: fence.closingFence === null ? 'fence' : 'none' },
     };
   }
   if (node instanceof IndentedCodeBlockSyntax)
@@ -62,14 +57,14 @@ function readEdges(node: BlockSyntax | FrontMatterSyntax, column: number,
   if (node instanceof HTMLBlockSyntax)
     return {
       opening: opening('html', node.startCondition !== 7, at),
-      closing: { ...Closing.none, leaf: node.closed ? 'none' : 'html' }
+      closing: { ...Closing.none, leaf: node.closed ? 'none' : 'html' },
     };
   if (node instanceof HTMLTagBlockSyntax)
     return { opening: opening('html', false, at), closing: { ...Closing.none, leaf: 'html' } };
   if (node instanceof LinkReferenceDefinitionSyntax)
     return {
       opening: opening('definition', false, at),
-      closing: { ...Closing.none, leaf: node.titleField === null ? 'definition' : 'definitionComplete' }
+      closing: { ...Closing.none, leaf: node.titleField === null ? 'definition' : 'definitionComplete' },
     };
   if (node instanceof TableSyntax)
     return { opening: opening('table', true, at), closing: { ...Closing.none, leaf: 'table' } };
@@ -83,8 +78,7 @@ function readEdges(node: BlockSyntax | FrontMatterSyntax, column: number,
     const childColumn = after(node.spelling.whitespaceAfterMarker, at + 1);
     const tail = lastClosing(node.children, childColumn, node.spelling.end);
     return {
-      opening: opening('blockQuote',
-        node instanceof CalloutSyntax || childrenOpenAfterMarker(node.children, node.spelling.start), at),
+      opening: opening('blockQuote', node instanceof CalloutSyntax || childrenOpenAfterMarker(node.children, node.spelling.start), at),
       closing: { ...Closing.none, leaf: Closing.paragraph(tail.leaf), openQuote: true },
     };
   }
@@ -92,11 +86,12 @@ function readEdges(node: BlockSyntax | FrontMatterSyntax, column: number,
   if (node instanceof FootnoteDefinitionSyntax) {
     const continuation = column + 4;
     return {
-      opening: opening('footnoteDefinition',
-        !node.spelling.startsOnLabelLine || childrenOpenAfterMarker(node.children, node.spelling.start), at),
+      opening: opening('footnoteDefinition', !node.spelling.startsOnLabelLine || childrenOpenAfterMarker(node.children, node.spelling.start), at),
       closing: {
-        ...lastClosing(node.children, continuation, node.spelling.end), continuation, openList: null,
-        openQuote: false
+        ...lastClosing(node.children, continuation, node.spelling.end),
+        continuation,
+        openList: null,
+        openQuote: false,
       },
     };
   }
@@ -111,14 +106,13 @@ function itemEdges(node: ListItemSyntax, at: number, pattern: ListPattern | null
   const tail = lastClosing(node.children, continuation, spelling.end);
   const first = node.children[0];
   const empty = node.checked === null && (!first || node.children.length === 1 &&
-    first instanceof ParagraphSyntax && first.bodyStart === first.bodyEnd);
+      first instanceof ParagraphSyntax && first.bodyStart === first.bodyEnd);
   const interrupts = spelling.startsOnMarkerLine && !empty &&
     (spelling.marker.length === 1 || spelling.marker.slice(0, -1) === '1') &&
-      childrenOpenAfterMarker(node.children, spelling.start);
+    childrenOpenAfterMarker(node.children, spelling.start);
   return {
     opening: opening('listItem', interrupts, at),
-    closing: { ...tail, leaf: node.checked !== null && node.children.length === 1 ? 'paragraph' : tail.leaf,
-      continuation, openList: pattern, openQuote: false },
+    closing: { ...tail, leaf: node.checked !== null && node.children.length === 1 ? 'paragraph' : tail.leaf, continuation, openList: pattern, openQuote: false },
   };
 }
 

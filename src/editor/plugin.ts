@@ -83,9 +83,15 @@ export namespace PluginDesc {
     const viewDescs: View[] = [];
     for (const desc of sorted) {
       switch (desc.type) {
-        case Type.State: stateDescs.push(desc); break;
-        case Type.ViewState: viewStateDescs.push(desc); break;
-        case Type.View: viewDescs.push(desc); break;
+        case Type.State:
+          stateDescs.push(desc);
+          break;
+        case Type.ViewState:
+          viewStateDescs.push(desc);
+          break;
+        case Type.View:
+          viewDescs.push(desc);
+          break;
       }
     }
     return new CompiledPlugins(stateDescs, viewStateDescs, viewDescs);
@@ -115,7 +121,7 @@ export class CompiledPlugins {
 }
 
 function createPlugins<Arg>(
-  descs: readonly { create(arg?: Arg): Plugin | null }[],
+  descs: readonly { create(arg?: Arg): Plugin | null; }[],
   arg?: Arg,
 ): Plugin[] {
   const plugins: Plugin[] = [];

@@ -18,21 +18,13 @@
   font-feature-settings: 'liga' 0;
 }
 
-.markdown-editor .ProseMirror pre {
-  white-space: pre-wrap;
-}
+.markdown-editor .ProseMirror pre { white-space: pre-wrap; }
 
-.markdown-editor .ProseMirror-hideselection *::selection {
-  background: transparent;
-}
+.markdown-editor .ProseMirror-hideselection *::selection { background: transparent; }
 
-.markdown-editor .ProseMirror-hideselection *::-moz-selection {
-  background: transparent;
-}
+.markdown-editor .ProseMirror-hideselection *::-moz-selection { background: transparent; }
 
-.markdown-editor .ProseMirror-hideselection {
-  caret-color: transparent;
-}
+.markdown-editor .ProseMirror-hideselection { caret-color: transparent; }
 
 .markdown-editor .ProseMirror-selectednode {
   outline: 2px solid var(--editor-selection-border, #0969da);
@@ -41,9 +33,7 @@
 
 /* Make sure li selections wrap around markers */
 
-.markdown-editor li.ProseMirror-selectednode {
-  outline: none;
-}
+.markdown-editor li.ProseMirror-selectednode { outline: none; }
 
 .markdown-editor li.ProseMirror-selectednode:after {
   content: '';

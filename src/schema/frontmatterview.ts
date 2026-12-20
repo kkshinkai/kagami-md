@@ -5,22 +5,22 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { DOMNode } from '../editor/dom.js';
-import { Fragment, Slice, type Node } from 'prosemirror-model';
 import { closeHistory } from 'prosemirror-history';
-import { isolateHistory } from '../state/history.js';
-import { TextSelection, type EditorState } from 'prosemirror-state';
+import { Fragment, type Node, Slice } from 'prosemirror-model';
+import { type EditorState, TextSelection } from 'prosemirror-state';
 import type { EditorView, ViewMutationRecord } from 'prosemirror-view';
+import type { DOMNode } from '../editor/dom.js';
 import { routeHistoryKey } from '../editor/input.js';
+import { parseFrontMatter } from '../parse/parse.js';
+import { isolateHistory } from '../state/history.js';
 import { compositionState } from '../state/input.js';
 import { getParser } from '../state/parser.js';
-import { parseFrontMatter } from '../parse/parse.js';
 import { replace } from '../transform/transform.js';
 import { schema } from '../types/schema.js';
 import { unparseYAMLBody } from '../unparse/yaml.js';
-import { frontmatterKey, type FrontmatterDraft, type FrontmatterSession } from './frontmatter.js';
-import { YAMLSourceView } from './yamlsourceview.js';
+import { type FrontmatterDraft, frontmatterKey, type FrontmatterSession } from './frontmatter.js';
 import { propertyIcon, type PropertyView } from './propertyview.js';
+import { YAMLSourceView } from './yamlsourceview.js';
 
 let contentId = 0;
 
@@ -39,8 +39,7 @@ export class FrontmatterView implements PropertyView {
   private readonly errorMessage: HTMLDivElement;
   private source: YAMLSourceView | null = null;
 
-  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined,
-    private readonly forget: (node: PropertyView) => void) {
+  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly forget: (node: PropertyView) => void) {
     const doc = view.dom.ownerDocument;
     this.dom = doc.createElement('section');
     this.dom.className = 'md-frontmatter';
@@ -118,7 +117,8 @@ export class FrontmatterView implements PropertyView {
     const selected = this.view.state.selection;
     if (pos === undefined || selected.to <= pos || selected.from >= pos + this.node.nodeSize) return;
     this.view.dispatch(this.view.state.tr.setSelection(
-      TextSelection.near(this.view.state.doc.resolve(pos + this.node.nodeSize), 1)));
+      TextSelection.near(this.view.state.doc.resolve(pos + this.node.nodeSize), 1),
+    ));
   }
 
   /** Toggle folded presentation for front matter in view state. */
@@ -136,12 +136,18 @@ export class FrontmatterView implements PropertyView {
     this.moveSelectionOutside();
     const initial = this.node.type === schema.nodes.rawFrontMatter ? this.node.textContent : unparseYAMLBody(this.node);
     const draft: FrontmatterDraft = {
-      initial, draft: initial, selection: { anchor: 0, head: 0 }, node: this.node, error: null
+      initial,
+      draft: initial,
+      selection: { anchor: 0, head: 0 },
+      node: this.node,
+      error: null,
     };
     this.openSource(draft);
-    this.view.dispatch(closeHistory(this.view.state.tr)
-      .setMeta(frontmatterKey, { collapsed: false, source: draft } satisfies FrontmatterSession)
-      .setMeta('addToHistory', false));
+    this.view.dispatch(
+      closeHistory(this.view.state.tr)
+        .setMeta(frontmatterKey, { collapsed: false, source: draft } satisfies FrontmatterSession)
+        .setMeta('addToHistory', false),
+    );
     this.source!.focus();
     return true;
   }
@@ -149,8 +155,7 @@ export class FrontmatterView implements PropertyView {
   /** Mount the CodeMirror YAML source editor for `draft`. */
   private openSource(draft: FrontmatterDraft): void {
     this.mount.hidden = false;
-    this.source = new YAMLSourceView(this.mount, draft.draft, draft.selection,
-      () => this.sourceChanged(), error => this.setError(String(error)), { readOnly: !this.view.editable });
+    this.source = new YAMLSourceView(this.mount, draft.draft, draft.selection, () => this.sourceChanged(), error => this.setError(String(error)), { readOnly: !this.view.editable });
     this.source.inputElement.setAttribute('aria-label', 'YAML source');
   }
 
@@ -159,11 +164,13 @@ export class FrontmatterView implements PropertyView {
     const draft = this.session.source;
     if (!draft || !this.source) return;
     const { markdown, selection } = this.source.read();
-    if (markdown === draft.draft && selection.anchor === draft.selection.anchor &&
-      selection.head === draft.selection.head) return;
+    if (
+      markdown === draft.draft && selection.anchor === draft.selection.anchor &&
+      selection.head === draft.selection.head
+    ) return;
     this.store({
       ...this.session,
-      source: { ...draft, draft: markdown, selection, error: markdown === draft.draft ? draft.error : null }
+      source: { ...draft, draft: markdown, selection, error: markdown === draft.draft ? draft.error : null },
     });
   }
 
@@ -191,11 +198,13 @@ export class FrontmatterView implements PropertyView {
       }
       if (!session.node.eq(this.node)) {
         this.setError(
-          'Properties changed while this draft was open. Cancel and reopen the source to edit the current properties.');
+          'Properties changed while this draft was open. Cancel and reopen the source to edit the current properties.',
+        );
         return false;
       }
       const parsedDocument = getParser(this.view.state).parseFile(
-        '---\n' + draft + (draft.endsWith('\n') ? '' : '\n') + '---').document;
+        '---\n' + draft + (draft.endsWith('\n') ? '' : '\n') + '---',
+      ).document;
       if (parsedDocument.frontMatter?.type !== 'yamlFrontMatter' || parsedDocument.children.length > 0) {
         this.setError('YAML is incomplete or contains unsupported syntax. Correct the draft before applying it.');
         return false;
@@ -204,8 +213,7 @@ export class FrontmatterView implements PropertyView {
       this.closeSource();
       const tr = closeHistory(this.view.state.tr);
       replace(tr, pos, pos + this.node.nodeSize, new Slice(Fragment.from(next), 0, 0));
-      this.view.dispatch(isolateHistory(tr).setMeta(frontmatterKey,
-        { ...this.session, source: null } satisfies FrontmatterSession));
+      this.view.dispatch(isolateHistory(tr).setMeta(frontmatterKey, { ...this.session, source: null } satisfies FrontmatterSession));
     } else {
       this.closeSource();
       this.store({ ...this.session, source: null });
@@ -219,9 +227,11 @@ export class FrontmatterView implements PropertyView {
   private cancelSource(): void {
     if (this.view.isDestroyed || !this.source || this.isComposing()) return;
     this.closeSource();
-    this.view.dispatch(closeHistory(this.view.state.tr)
-      .setMeta(frontmatterKey, { ...this.session, source: null } satisfies FrontmatterSession)
-      .setMeta('addToHistory', false));
+    this.view.dispatch(
+      closeHistory(this.view.state.tr)
+        .setMeta(frontmatterKey, { ...this.session, source: null } satisfies FrontmatterSession)
+        .setMeta('addToHistory', false),
+    );
     this.view.focus();
   }
 
@@ -312,7 +322,11 @@ export class FrontmatterView implements PropertyView {
 
   /** Detach DOM handlers and unregister the frontmatter view on teardown. */
   destroy(): void {
-    this.disclosure.onclick = this.sourceButton.onclick = this.cancelButton.onclick = this.header.onkeydown = null;
+    this.disclosure.onclick =
+      this.sourceButton.onclick =
+      this.cancelButton.onclick =
+      this.header.onkeydown =
+        null;
     this.closeSource();
     this.forget(this);
   }

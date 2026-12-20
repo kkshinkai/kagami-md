@@ -5,7 +5,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Fragment, Slice, type Node, type NodeType, type ResolvedPos } from 'prosemirror-model';
+import { Fragment, type Node, type NodeType, type ResolvedPos, Slice } from 'prosemirror-model';
 import { ReplaceAroundStep, type Transform } from 'prosemirror-transform';
 import { fieldSource } from '../parse/field.js';
 import { blockAtPosition, blockStorageRange, commonBlockRange, selectableBlocks } from '../state/selection.js';
@@ -21,18 +21,24 @@ export function needsStructuredRemove(doc: Node, from: number, to: number): bool
   const left = doc.resolve(from);
   const right = doc.resolve(to);
   if (!left.parent.isTextblock || !right.parent.isTextblock || left.sameParent(right)) return false;
-  if ((left.depth >= 1 && left.node(1).type.isInGroup('frontMatter')) ||
-      (right.depth >= 1 && right.node(1).type.isInGroup('frontMatter'))) return true;
+  if (
+    (left.depth >= 1 && left.node(1).type.isInGroup('frontMatter')) ||
+    (right.depth >= 1 && right.node(1).type.isInGroup('frontMatter'))
+  ) return true;
   const nodes = doc.type.schema.nodes;
   const leftType = left.parent.type;
-  if (leftType === nodes.footnoteLabel || leftType === nodes.linkLabel ||
-      leftType === nodes.linkDestination || leftType === nodes.linkTitle ||
-      leftType === nodes.tableParagraph || right.parent.type === nodes.tableParagraph) return true;
+  if (
+    leftType === nodes.footnoteLabel || leftType === nodes.linkLabel ||
+    leftType === nodes.linkDestination || leftType === nodes.linkTitle ||
+    leftType === nodes.tableParagraph || right.parent.type === nodes.tableParagraph
+  ) return true;
   const shared = left.sharedDepth(to);
   for (let level = shared + 1; level < right.depth; level++) {
     const type = right.node(level).type;
-    if (type === nodes.linkReferenceDefinition || type === nodes.footnoteDefinition ||
-        type === nodes.callout || type === nodes.table)
+    if (
+      type === nodes.linkReferenceDefinition || type === nodes.footnoteDefinition ||
+      type === nodes.callout || type === nodes.table
+    )
       return true;
   }
   const leftLiteral = Boolean(leftType.spec.code || leftType.spec.marks === '');
@@ -45,8 +51,10 @@ export function needsStructuredRemove(doc: Node, from: number, to: number): bool
 export function removeAcrossFields(tr: Transform, from: number, to: number): number | undefined {
   let left = tr.doc.resolve(from);
   let right = tr.doc.resolve(to);
-  if ((left.depth >= 1 && left.node(1).type.isInGroup('frontMatter')) ||
-      (right.depth >= 1 && right.node(1).type.isInGroup('frontMatter'))) {
+  if (
+    (left.depth >= 1 && left.node(1).type.isInGroup('frontMatter')) ||
+    (right.depth >= 1 && right.node(1).type.isInGroup('frontMatter'))
+  ) {
     return removeFrontMatterBlocks(tr, from, to);
   }
   if (needsStructuredRemove(tr.doc, from, to)) {
@@ -72,8 +80,7 @@ export function removeAcrossFields(tr: Transform, from: number, to: number): num
   let end = right.after();
   let open = right.depth - 1;
   while (open > depth && right.indexAfter(open) === right.node(open).childCount) end = right.after(open--);
-  const slice = new Slice(leadingFrames(left, right, depth).append(trailingFrames(right, open, depth)),
-    left.depth - depth, open - depth);
+  const slice = new Slice(leadingFrames(left, right, depth).append(trailingFrames(right, open, depth)), left.depth - depth, open - depth);
   tr.step(new ReplaceAroundStep(from, end, to, right.end(), slice, 0));
   return undefined;
 }
@@ -82,7 +89,7 @@ function removeFrontMatterBlocks(tr: Transform, from: number, to: number): numbe
   const blocks = selectableBlocks(tr.doc, { from, to });
   const start = blockAtPosition(blocks, from);
   const end = blockAtPosition(blocks, to, true);
-  let range: { readonly from: number; readonly to: number };
+  let range: { readonly from: number; readonly to: number; };
   if (start && end) {
     range = blockStorageRange(tr.doc, commonBlockRange(tr.doc, start, end));
   } else {
@@ -137,7 +144,7 @@ function removeByReshape(tr: Transform, from: number, to: number): void {
 
   const innerFrom = left.before(deepLeftDepth + 1);
   const innerTo = deepLeftDepth > replaceDepth ? left.end(deepLeftDepth) : left.after(replaceDepth + 1);
-  const leftCloses: { afterChild: number; endParent: number }[] = [];
+  const leftCloses: { afterChild: number; endParent: number; }[] = [];
   for (let level = deepLeftDepth - 1; level > replaceDepth; level--) {
     leftCloses.push({ afterChild: left.after(level + 1), endParent: left.end(level) });
   }
@@ -168,8 +175,7 @@ function removeByReshape(tr: Transform, from: number, to: number): void {
   }
 }
 
-function mergeTableRowsInPlace(tr: Transform, left: ResolvedPos, from: number, right: ResolvedPos, to: number,
-  tableDepth: number): void {
+function mergeTableRowsInPlace(tr: Transform, left: ResolvedPos, from: number, right: ResolvedPos, to: number, tableDepth: number): void {
   const nodes = tr.doc.type.schema.nodes;
   const r1 = left.index(tableDepth);
   const r2 = right.index(tableDepth);
@@ -229,14 +235,15 @@ function mergeTableRowsInPlace(tr: Transform, left: ResolvedPos, from: number, r
 function canKeepEarlierSiblings(left: ResolvedPos, level: number): boolean {
   const node = left.node(level);
   const nodes = node.type.schema.nodes;
-  if (node.type === nodes.bulletList || node.type === nodes.orderedList ||
-      node.type === nodes.listItem || node.type === nodes.blockQuote || node.type === nodes.callout)
+  if (
+    node.type === nodes.bulletList || node.type === nodes.orderedList ||
+    node.type === nodes.listItem || node.type === nodes.blockQuote || node.type === nodes.callout
+  )
     return true;
   return node.type === nodes.footnoteDefinition && left.index(level) >= 1;
 }
 
-function materializePieces(doc: Node, pieces: readonly Shape.Piece[],
-  keepFrom: number, keepTo: number): Shape.Piece[] {
+function materializePieces(doc: Node, pieces: readonly Shape.Piece[], keepFrom: number, keepTo: number): Shape.Piece[] {
   return pieces.map(piece => {
     if (piece.kind === 'range' && (piece.from < keepFrom || piece.to > keepTo)) {
       return { kind: 'text', text: doc.textBetween(piece.from, piece.to, '', '\n') };
@@ -245,14 +252,15 @@ function materializePieces(doc: Node, pieces: readonly Shape.Piece[],
   });
 }
 
-function materializeBlockShapes(doc: Node, shapes: readonly Shape[], keepFrom: number, keepTo: number,
-  mapping: Transform['mapping'], authored: Map<Shape, Node>): Shape[] {
+function materializeBlockShapes(doc: Node, shapes: readonly Shape[], keepFrom: number, keepTo: number, mapping: Transform['mapping'], authored: Map<Shape, Node>): Shape[] {
   return shapes.map(shape => {
     const existing = authored.get(shape);
     if (shape.kind === 'text') {
-      const mappedText = shape.text.map(piece => piece.kind === 'range'
-        ? { kind: 'range' as const, from: mapping.map(piece.from, 1), to: mapping.map(piece.to, -1) }
-        : piece);
+      const mappedText = shape.text.map(piece =>
+        piece.kind === 'range'
+          ? { kind: 'range' as const, from: mapping.map(piece.from, 1), to: mapping.map(piece.to, -1) }
+          : piece
+      );
       const next: Shape = { ...shape, text: materializePieces(doc, mappedText, keepFrom, keepTo) };
       if (existing) authored.set(next, existing);
       return next;
@@ -277,8 +285,7 @@ function leftTargetType(left: ResolvedPos, replaceDepth: number): NodeType {
   return left.parent.type;
 }
 
-function buildLeftShapes(doc: Node, left: ResolvedPos, from: number, level: number,
-  rightInline: readonly Shape.Piece[], authored: Map<Shape, Node>): Shape[] {
+function buildLeftShapes(doc: Node, left: ResolvedPos, from: number, level: number, rightInline: readonly Shape.Piece[], authored: Map<Shape, Node>): Shape[] {
   const nodes = doc.type.schema.nodes;
   const node = left.node(level);
   if (node.type === nodes.linkReferenceDefinition) {
@@ -314,8 +321,7 @@ function buildLeftShapes(doc: Node, left: ResolvedPos, from: number, level: numb
   return [{ kind: 'children', type: node.type, meaning, children }];
 }
 
-function buildTableLeftShapes(doc: Node, left: ResolvedPos, from: number, tableLevel: number,
-  rightInline: readonly Shape.Piece[], authored: Map<Shape, Node>): Shape[] {
+function buildTableLeftShapes(doc: Node, left: ResolvedPos, from: number, tableLevel: number, rightInline: readonly Shape.Piece[], authored: Map<Shape, Node>): Shape[] {
   const nodes = doc.type.schema.nodes;
   const table = left.node(tableLevel);
   const tablePos = left.before(tableLevel);
@@ -375,8 +381,10 @@ function splitFirstLinePieces(doc: Node, pieces: readonly Shape.Piece[]): {
   firstLine: Shape.Piece[];
   restText: string | null;
 } {
-  const full = pieces.map(piece => piece.kind === 'text'
-    ? piece.text : doc.textBetween(piece.from, piece.to, '', '\n')).join('');
+  const full = pieces.map(piece =>
+    piece.kind === 'text'
+      ? piece.text : doc.textBetween(piece.from, piece.to, '', '\n')
+  ).join('');
   const newline = full.indexOf('\n');
   if (newline < 0) return { firstLine: [...pieces], restText: null };
   return {
@@ -385,8 +393,7 @@ function splitFirstLinePieces(doc: Node, pieces: readonly Shape.Piece[]): {
   };
 }
 
-function rightSuffix(doc: Node, right: ResolvedPos, replaceDepth: number, to: number,
-  leftType: NodeType, authored: Map<Shape, Node>): RightSuffix {
+function rightSuffix(doc: Node, right: ResolvedPos, replaceDepth: number, to: number, leftType: NodeType, authored: Map<Shape, Node>): RightSuffix {
   const nodes = doc.type.schema.nodes;
   const leftLiteral = Boolean(leftType.spec.code || leftType.spec.marks === '');
   for (let level = replaceDepth + 1; level < right.depth; level++) {
@@ -406,8 +413,7 @@ function rightSuffix(doc: Node, right: ResolvedPos, replaceDepth: number, to: nu
   return finishRightSuffix(right, right.depth, replaceDepth, inline, [], authored);
 }
 
-function finishRightSuffix(right: ResolvedPos, consumedLevel: number, replaceDepth: number,
-  inline: Shape.Piece[], inner: Shape[], authored: Map<Shape, Node>): RightSuffix {
+function finishRightSuffix(right: ResolvedPos, consumedLevel: number, replaceDepth: number, inline: Shape.Piece[], inner: Shape[], authored: Map<Shape, Node>): RightSuffix {
   if (!inner.length) {
     let cutPos = right.after(consumedLevel);
     let open = consumedLevel - 1;
@@ -431,8 +437,7 @@ function finishRightSuffix(right: ResolvedPos, consumedLevel: number, replaceDep
   return { inline, blocks, cutPos: right.after(replaceDepth + 1) };
 }
 
-function tableRightSuffix(table: Node, right: ResolvedPos, tableLevel: number, replaceDepth: number,
-  to: number, leftType: NodeType, authored: Map<Shape, Node>): RightSuffix {
+function tableRightSuffix(table: Node, right: ResolvedPos, tableLevel: number, replaceDepth: number, to: number, leftType: NodeType, authored: Map<Shape, Node>): RightSuffix {
   const nodes = table.type.schema.nodes;
   const rowIndex = right.index(tableLevel);
   const row = table.child(rowIndex);
@@ -456,8 +461,7 @@ function tableRightSuffix(table: Node, right: ResolvedPos, tableLevel: number, r
   return finishRightSuffix(right, tableLevel, replaceDepth, inline, extra, authored);
 }
 
-function footnoteLabelSuffix(fn: Node, right: ResolvedPos, fnLevel: number, replaceDepth: number,
-  to: number, authored: Map<Shape, Node>): RightSuffix {
+function footnoteLabelSuffix(fn: Node, right: ResolvedPos, fnLevel: number, replaceDepth: number, to: number, authored: Map<Shape, Node>): RightSuffix {
   const nodes = fn.type.schema.nodes;
   const fnPos = right.before(fnLevel);
   const labelFrame = footnoteLabelFrame(fn);
@@ -508,8 +512,7 @@ function rightTextPieces(doc: Node, right: ResolvedPos, to: number, leftLiteral:
   return pieces;
 }
 
-function wrapRightAncestors(right: ResolvedPos, fromLevel: number, replaceDepth: number,
-  inner: Shape[], authored: Map<Shape, Node>): Shape[] {
+function wrapRightAncestors(right: ResolvedPos, fromLevel: number, replaceDepth: number, inner: Shape[], authored: Map<Shape, Node>): Shape[] {
   const nodes = right.doc.type.schema.nodes;
   let current = inner;
   for (let level = fromLevel; level > replaceDepth; level--) {
@@ -531,8 +534,7 @@ function wrapRightAncestors(right: ResolvedPos, fromLevel: number, replaceDepth:
   return current;
 }
 
-function linkDefinitionPrefix(node: Node, pos: number, fieldIndex: number,
-  fieldStart: number, from: number): Shape.Piece[] {
+function linkDefinitionPrefix(node: Node, pos: number, fieldIndex: number, fieldStart: number, from: number): Shape.Piece[] {
   const frames = definitionFrames(node);
   const pieces: Shape.Piece[] = [];
   let childPos = pos + 1;
@@ -550,8 +552,7 @@ function linkDefinitionPrefix(node: Node, pos: number, fieldIndex: number,
   return pieces;
 }
 
-function linkDefinitionSuffix(node: Node, pos: number, fieldIndex: number,
-  to: number, fieldEnd: number): Shape.Piece[] {
+function linkDefinitionSuffix(node: Node, pos: number, fieldIndex: number, to: number, fieldEnd: number): Shape.Piece[] {
   const frames = definitionFrames(node);
   const pieces: Shape.Piece[] = [{ kind: 'range', from: to, to: fieldEnd }];
   const activeFrame = frames[fieldIndex]!;
@@ -569,8 +570,7 @@ function linkDefinitionSuffix(node: Node, pos: number, fieldIndex: number,
   return pieces;
 }
 
-function keptChildren(parent: Node, parentPos: number, fromIndex: number, toIndex: number,
-  authored: Map<Shape, Node>): Shape[] {
+function keptChildren(parent: Node, parentPos: number, fromIndex: number, toIndex: number, authored: Map<Shape, Node>): Shape[] {
   const shapes: Shape[] = [];
   let childPos = parentPos + 1;
   for (let index = 0; index < toIndex; index++) {
@@ -586,9 +586,9 @@ function leadingFrames(left: ResolvedPos, right: ResolvedPos, depth: number): Fr
   const attrs = node.type === right.parent.type
     ? {
       ...node.attrs,
-      spelling: combine(node.type, node.attrs.spelling, right.parent.attrs.spelling, ['front', 'ordinary'])
+      spelling: combine(node.type, node.attrs.spelling, right.parent.attrs.spelling, ['front', 'ordinary']),
     }
-      : node.attrs;
+    : node.attrs;
   let content = Fragment.from(node.type.create(attrs));
   for (let level = left.depth - 1; level > depth; level--) content = Fragment.from(left.node(level).copy(content));
   return content;

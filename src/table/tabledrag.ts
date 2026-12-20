@@ -203,8 +203,10 @@ export class TableDrag {
       this.preview.style.top = `${(row ? original.top + delta : table.top) - outer.top}px`;
     }
     const coordinate = row ? drag.y : drag.x;
-    let boundary = rects.findIndex(rect => coordinate
-      < (row ? (rect.top + rect.bottom) / 2 : (rect.left + rect.right) / 2));
+    let boundary = rects.findIndex(rect =>
+      coordinate
+      < (row ? (rect.top + rect.bottom) / 2 : (rect.left + rect.right) / 2)
+    );
     if (boundary < 0) boundary = rects.length;
     drag.boundary = boundary;
     if (boundary === drag.from || boundary === drag.from + 1) return;

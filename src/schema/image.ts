@@ -5,27 +5,24 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  CollapsedReferenceImageSyntax, HTMLImageSyntax, HTMLTagBlockSyntax, ImageSyntax,
-  ShortcutReferenceImageSyntax, WikiEmbedSyntax,
-} from '../syntax/index.js';
-import { isolateHistory } from '../state/history.js';
 import type { Attrs, MarkType, Node } from 'prosemirror-model';
-import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
+import { type EditorState, Plugin, PluginKey, TextSelection, type Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
-import type { KagamiMD } from '../editor/editor.js';
-import { isLinkMarkType } from '../editor/reference.js';
 import { decorateBlocks, updateBlockDecorations } from '../editor/decoration.js';
-import { observeLayout, type LayoutSubscription } from '../editor/layout.js';
+import type { KagamiMD } from '../editor/editor.js';
+import { type LayoutSubscription, observeLayout } from '../editor/layout.js';
 import { PluginDesc } from '../editor/plugin.js';
+import { isLinkMarkType } from '../editor/reference.js';
 import { registerRenderedSource } from '../editor/renderedsource.js';
 import { standIn } from '../editor/reveal.js';
-import { BindingState } from '../state/bindings.js';
-import { getParser } from '../state/parser.js';
 import { fieldSource, readField } from '../parse/field.js';
 import { walkInline } from '../parse/inline.js';
+import { BindingState } from '../state/bindings.js';
+import { isolateHistory } from '../state/history.js';
 import { compositionState } from '../state/input.js';
 import { normalizationKey } from '../state/normalization.js';
+import { getParser } from '../state/parser.js';
+import { CollapsedReferenceImageSyntax, HTMLImageSyntax, HTMLTagBlockSyntax, ImageSyntax, ShortcutReferenceImageSyntax, WikiEmbedSyntax } from '../syntax/index.js';
 
 const presentationKey = new PluginKey<DecorationSet>('image-widgets');
 let nextId = 0;
@@ -49,8 +46,7 @@ export interface ImageOccurrence {
 /** Read Markdown image occurrences from the parser's marks, including nested images. */
 export function readImages(textblock: Node, start: number): ImageOccurrence[] {
   const marks = textblock.type.schema.marks;
-  return readMarkedImages(textblock, start, [marks.inlineImage, marks.fullReferenceImage,
-    marks.collapsedReferenceImage, marks.shortcutReferenceImage]);
+  return readMarkedImages(textblock, start, [marks.inlineImage, marks.fullReferenceImage, marks.collapsedReferenceImage, marks.shortcutReferenceImage]);
 }
 
 /** The parser-owned HTML images shared by widgets and source concealment. */
@@ -95,10 +91,11 @@ function applyImageSize(dom: HTMLImageElement, width?: number | null, height?: n
 }
 
 /** Edit this occurrence's dimensions, preserving its other authored source. */
-export function resizeImage(state: EditorState, from: number, to: number, width: number,
-  height: number): Transaction | null {
-  if (from < 0 || to > state.doc.content.size || from >= to ||
-      ![width, height].every(value => Number.isInteger(value) && value > 0 && value <= 0xffffffff)) return null;
+export function resizeImage(state: EditorState, from: number, to: number, width: number, height: number): Transaction | null {
+  if (
+    from < 0 || to > state.doc.content.size || from >= to ||
+    ![width, height].every(value => Number.isInteger(value) && value > 0 && value <= 0xffffffff)
+  ) return null;
   return new ImageEdit(state, from, to, width, height).apply();
 }
 
@@ -107,10 +104,8 @@ export function imagePresentation(editor?: KagamiMD): Plugin<DecorationSet> {
   // Widgets are drawn before the plugin's view exists, so the attached view's presentation is made
   // on first use. A mounted view creates its own view-state plugins.
   let images: ImagePresentation | null = null;
-  const attach = (view: EditorView) =>
-    images?.view === view ? images : images = new ImagePresentation(view, editor);
-  const drawWith = (node: Node, position: number, previous: DecorationSet) =>
-    draw(node, position, previous, attach, (id, occurrence) => images?.noteOccurrence(id, occurrence));
+  const attach = (view: EditorView) => images?.view === view ? images : images = new ImagePresentation(view, editor);
+  const drawWith = (node: Node, position: number, previous: DecorationSet) => draw(node, position, previous, attach, (id, occurrence) => images?.noteOccurrence(id, occurrence));
   return new Plugin({
     key: presentationKey,
     state: {
@@ -158,9 +153,7 @@ export function refreshImages(editor: KagamiMD): void {
 }
 
 /** State owns decoration identities; the native view supplies each mounted widget. */
-function draw(node: Node, position: number, previous: DecorationSet,
-  attach: (view: EditorView) => ImagePresentation,
-  note?: (id: string, occurrence: ImageOccurrence) => void): Decoration[] {
+function draw(node: Node, position: number, previous: DecorationSet, attach: (view: EditorView) => ImagePresentation, note?: (id: string, occurrence: ImageOccurrence) => void): Decoration[] {
   const occurrences: ImageOccurrence[] = [];
   collect(node, position, occurrences);
   const retained = previous.find(position, position + node.nodeSize);
@@ -169,7 +162,10 @@ function draw(node: Node, position: number, previous: DecorationSet,
     const id: string = old?.spec.key ?? `image-occurrence:${++nextId}`;
     note?.(id, occurrence);
     return standIn(occurrence.to, (view, getPos) => attach(view).mount(id, getPos, occurrence), {
-      key: id, side: 1, ignoreSelection: false, occurrence,
+      key: id,
+      side: 1,
+      ignoreSelection: false,
+      occurrence,
       destroy: dom => {
         const widget = (dom as WidgetDOM).imageWidget;
         widget?.presentation.release(id, widget);
@@ -189,8 +185,7 @@ class ImageEdit {
   readonly text: string;
   readonly changes: SourceChange[] = [];
 
-  constructor(readonly state: EditorState, readonly from: number, readonly to: number,
-    readonly width: number, readonly height: number) {
+  constructor(readonly state: EditorState, readonly from: number, readonly to: number, readonly width: number, readonly height: number) {
     this.text = state.doc.textBetween(from, to, '\n', '\n');
   }
 
@@ -217,8 +212,7 @@ class ImageEdit {
     let space = from > syntax.openingBracket.end - offset ? ' ' : '';
     if (size) {
       from = size.equalsSign.start - offset;
-      to = Math.max(size.equalsSign.end, size.width?.end ?? 0, size.height?.end ?? 0,
-        size.separator?.end ?? 0) - offset;
+      to = Math.max(size.equalsSign.end, size.width?.end ?? 0, size.height?.end ?? 0, size.separator?.end ?? 0) - offset;
       space = '';
     }
     this.changes.push({ from, to, text: `${space}=${this.width}x${this.height}` });
@@ -249,7 +243,8 @@ class ImageEdit {
 /** The parser's image attributes supply presentation without reading the raw tag. */
 function readOccurrence(attrs: Attrs, from: number, to: number): ImageOccurrence {
   return {
-    from, to,
+    from,
+    to,
     src: attrs.destination,
     title: attrs.title ?? '',
     alt: attrs.alt,
@@ -299,15 +294,16 @@ function collect(node: Node, position: number, result: ImageOccurrence[]): void 
 }
 
 /** A widget keeps its current position while the decoration maps through edits. */
-interface WidgetDOM extends HTMLImageElement { imageWidget?: ImageWidget }
+interface WidgetDOM extends HTMLImageElement {
+  imageWidget?: ImageWidget;
+}
 
 class ImageWidget {
   readonly dom: WidgetDOM;
   private unregister: (() => void) | null = null;
   private destroyed = false;
 
-  constructor(readonly presentation: ImagePresentation,
-    public getPos: () => number | undefined, public occurrence: ImageOccurrence) {
+  constructor(readonly presentation: ImagePresentation, public getPos: () => number | undefined, public occurrence: ImageOccurrence) {
     this.dom = imageWidget(presentation.view.dom.ownerDocument, occurrence);
     this.dom.imageWidget = this;
     this.dom.addEventListener('load', this.loaded);
@@ -320,8 +316,10 @@ class ImageWidget {
   read(): ImageOccurrence | null {
     const view = this.presentation.view;
     const position = this.getPos();
-    if (view.isDestroyed || !view.dom.contains(this.dom) || position === undefined ||
-        position < 0 || position > view.state.doc.content.size) return null;
+    if (
+      view.isDestroyed || !view.dom.contains(this.dom) || position === undefined ||
+      position < 0 || position > view.state.doc.content.size
+    ) return null;
     const at = view.state.doc.resolve(position);
     return at.parent.isTextblock ? readAll(at.parent, at.start()).find(value => value.to === position) ?? null : null;
   }
@@ -437,8 +435,10 @@ class ImagePresentation {
 
   release(id: string, widget: ImageWidget): void {
     // A mapped decoration can reuse a widget after its old parent is removed.
-    if (!this.view.isDestroyed &&
-        presentationKey.getState(this.view.state)?.find().some(decoration => decoration.spec.key === id)) return;
+    if (
+      !this.view.isDestroyed &&
+      presentationKey.getState(this.view.state)?.find().some(decoration => decoration.spec.key === id)
+    ) return;
     widget.destroy();
     this.widgets.delete(id);
     this.dirty.delete(id);
@@ -534,8 +534,10 @@ class ImagePresentation {
   };
 
   click(event: MouseEvent): boolean {
-    if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey ||
-        event.defaultPrevented || !interactive(this.view)) return false;
+    if (
+      event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey ||
+      event.defaultPrevented || !interactive(this.view)
+    ) return false;
     const occurrence = this.occurrence(event.target);
     const moved = this.gesture?.moved ?? false;
     this.gesture = null;
@@ -607,8 +609,7 @@ function select(view: EditorView, occurrence: ImageOccurrence, kind: 'alt' | 'fu
 }
 
 /** Read an image at an action boundary; presentation never supplies its grammar or ranges. */
-function imageSyntax(state: EditorState, from: number,
-  to: number): ImageSyntax | HTMLImageSyntax | WikiEmbedSyntax | null {
+function imageSyntax(state: EditorState, from: number, to: number): ImageSyntax | HTMLImageSyntax | WikiEmbedSyntax | null {
   const at = state.doc.resolve(from);
   if (!at.parent.isTextblock || at.parent.type.spec.code || to > at.end()) return null;
   const currentParser = getParser(state);
@@ -623,8 +624,10 @@ function imageSyntax(state: EditorState, from: number,
   if (reading.kind === 'blocks') return null;
   let found: ImageSyntax | HTMLImageSyntax | WikiEmbedSyntax | null = null;
   walkInline(reading.children, node => {
-    if (node.start === from - at.start() && node.end === to - at.start() &&
-        (node instanceof ImageSyntax || node instanceof HTMLImageSyntax || node instanceof WikiEmbedSyntax)) {
+    if (
+      node.start === from - at.start() && node.end === to - at.start() &&
+      (node instanceof ImageSyntax || node instanceof HTMLImageSyntax || node instanceof WikiEmbedSyntax)
+    ) {
       found = node;
       return false;
     }
@@ -642,9 +645,7 @@ class ResizeDrag {
   width: number;
   moved = false;
 
-  constructor(view: EditorView, readonly image: ImageWidget, readonly handle: HTMLElement,
-    event: PointerEvent, readonly startWidth: number, readonly maxWidth: number,
-    readonly zoom: number, readonly direction: number) {
+  constructor(view: EditorView, readonly image: ImageWidget, readonly handle: HTMLElement, event: PointerEvent, readonly startWidth: number, readonly maxWidth: number, readonly zoom: number, readonly direction: number) {
     this.doc = view.state.doc;
     this.pointerId = event.pointerId;
     this.startX = event.clientX;
@@ -671,8 +672,7 @@ class ResizeDrag {
   }
 
   commit(state: EditorState, occurrence: ImageOccurrence): Transaction | null {
-    return resizeImage(state, occurrence.from, occurrence.to,
-      Math.max(1, Math.round(this.width)), Math.max(1, Math.round(this.width / this.ratio)));
+    return resizeImage(state, occurrence.from, occurrence.to, Math.max(1, Math.round(this.width)), Math.max(1, Math.round(this.width / this.ratio)));
   }
 }
 
@@ -729,8 +729,10 @@ class ImageResizing {
   }
 
   update(): void {
-    if (!this.enabled() || this.drag && this.drag.doc !== this.view.state.doc ||
-        this.target && (!this.target.read() || this.target.dom.hidden)) this.hide();
+    if (
+      !this.enabled() || this.drag && this.drag.doc !== this.view.state.doc ||
+      this.target && (!this.target.read() || this.target.dom.hidden)
+    ) this.hide();
     this.layout.schedule();
   }
 
@@ -743,8 +745,10 @@ class ImageResizing {
   private leave = (event: PointerEvent): void => {
     if (this.drag) return;
     const next = event.relatedTarget;
-    if (next instanceof this.view.dom.ownerDocument.defaultView!.Node &&
-        (this.dom.contains(next) || this.target?.dom === next)) return;
+    if (
+      next instanceof this.view.dom.ownerDocument.defaultView!.Node &&
+      (this.dom.contains(next) || this.target?.dom === next)
+    ) return;
     this.hide();
   };
 
@@ -811,8 +815,10 @@ class ImageResizing {
     }
     this.position();
     const rect = this.target?.dom.getBoundingClientRect();
-    if (rect && (event.clientX < rect.left || event.clientX > rect.right ||
-        event.clientY < rect.top || event.clientY > rect.bottom)) this.hide();
+    if (
+      rect && (event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom)
+    ) this.hide();
   };
 
   private keydown = (event: KeyboardEvent): void => {

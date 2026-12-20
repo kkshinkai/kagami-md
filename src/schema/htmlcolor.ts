@@ -103,16 +103,14 @@ class HTMLReader {
     if (closing) {
       at = this.space(at);
       if (text[at] !== '>') return null;
-      return { kind: 'close', from, to: at + 1, nameFrom, nameTo,
-        name: text.slice(nameFrom, nameTo).toLowerCase(), attributes, selfClosing: false };
+      return { kind: 'close', from, to: at + 1, nameFrom, nameTo, name: text.slice(nameFrom, nameTo).toLowerCase(), attributes, selfClosing: false };
     }
     for (;;) {
       const before = at;
       at = this.space(at);
       if (text[at] === '>' || text[at] === '/' && text[at + 1] === '>') {
         const selfClosing = text[at] === '/';
-        return { kind: 'open', from, to: at + (selfClosing ? 2 : 1), nameFrom, nameTo,
-          name: text.slice(nameFrom, nameTo).toLowerCase(), attributes, selfClosing };
+        return { kind: 'open', from, to: at + (selfClosing ? 2 : 1), nameFrom, nameTo, name: text.slice(nameFrom, nameTo).toLowerCase(), attributes, selfClosing };
       }
       const code = text.charCodeAt(at);
       if (before === at || !letter(code) && code !== 58 && code !== 95) return null;
@@ -191,8 +189,9 @@ export function htmlTokens(textblock: Node, position: number): HTMLOccurrence[] 
     const text = fieldSource(textblock);
     for (const token of readHTMLBlock(text)) {
       result.push({
-        token, base: position + 1,
-        lineBreak: textblock.type === nodes.htmlTagBlock && textblock.attrs.tag === 'htmlLineBreak'
+        token,
+        base: position + 1,
+        lineBreak: textblock.type === nodes.htmlTagBlock && textblock.attrs.tag === 'htmlLineBreak',
       });
     }
     return result;
@@ -205,7 +204,8 @@ export function htmlTokens(textblock: Node, position: number): HTMLOccurrence[] 
     const child = textblock.maybeChild(index);
     const marked = child?.marks.find(mark =>
       mark.type === marks.rawHTML || mark.type === marks.htmlComment ||
-      mark.type === marks.htmlLineBreak || mark.type === marks.htmlImage);
+      mark.type === marks.htmlLineBreak || mark.type === marks.htmlImage
+    );
     if (text && (!marked || !previous?.eq(marked))) {
       for (const token of readHTML(text))
         result.push({ token, base, lineBreak: previous?.type === marks.htmlLineBreak });

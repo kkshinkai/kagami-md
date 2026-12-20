@@ -19,9 +19,7 @@
   color: var(--editor-handle-color);
 }
 .md-block-handle[hidden],
-.md-block-brush[hidden] {
-  display: none;
-}
+.md-block-brush[hidden] { display: none; }
 /* The draggable button owns the full hit box; only its inert bar animates. */
 .markdown-editor .md-block-handle > button {
   appearance: none;
@@ -59,25 +57,14 @@
   background: currentColor;
   pointer-events: none;
 }
-.md-block-handle[data-animate='true'] .md-block-grabber {
-  transition:
-    top 250ms ease,
-    bottom 250ms ease,
-    width 250ms ease;
-}
+.md-block-handle[data-animate='true'] .md-block-grabber { transition: top 250ms ease, bottom 250ms ease, width 250ms ease; }
 .md-block-handle[data-expanded='true'] .md-block-grabber {
   top: 8px;
   bottom: 8px;
   width: 2px;
 }
-.markdown-editor .md-block-handle > button:active {
-  cursor: grabbing;
-}
-@media (prefers-reduced-motion: reduce) {
-  .md-block-handle[data-animate] .md-block-grabber {
-    transition: none;
-  }
-}
+.markdown-editor .md-block-handle > button:active { cursor: grabbing; }
+@media (prefers-reduced-motion: reduce) { .md-block-handle[data-animate] .md-block-grabber { transition: none; } }
 
 .md-block-grip:focus-visible {
   outline: none;
@@ -98,12 +85,8 @@
   background: var(--block-selection-fill);
 }
 
-.md-block-dragging .md-block-selected {
-  opacity: 0.35;
-}
-.md-block-dragging ~ .md-block-selection-box {
-  opacity: 0.35;
-}
+.md-block-dragging .md-block-selected { opacity: 0.35; }
+.md-block-dragging ~ .md-block-selection-box { opacity: 0.35; }
 .md-block-dragging,
 .md-block-dragging * {
   user-select: none;

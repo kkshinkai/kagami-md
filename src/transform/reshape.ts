@@ -5,10 +5,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { BindingState } from '../state/bindings.js';
-import { Fragment, Slice, type Node, type NodeType } from 'prosemirror-model';
-import { ReplaceAroundStep, type Mappable, type Transform } from 'prosemirror-transform';
+import { Fragment, type Node, type NodeType, Slice } from 'prosemirror-model';
+import { type Mappable, ReplaceAroundStep, type Transform } from 'prosemirror-transform';
 import { editorSpelling, editorType } from '../parse/tree.js';
+import { BindingState } from '../state/bindings.js';
 import { combine, reshaped } from './classes.js';
 import { adoptContent, changedSpelling, mergeAdjacent } from './frames.js';
 import type { PositionMapping, Shape } from './transform.js';
@@ -31,8 +31,7 @@ interface Reshaped {
 }
 
 /** Build a forest and retain a native text gap, preferring the caller's interval. */
-export function reshapeBlocks(tr: Transform, from: number, to: number, shapes: readonly Shape[],
-                              authored?: ReadonlyMap<Shape, Node>, keep?: Shape.Range): Reshaped {
+export function reshapeBlocks(tr: Transform, from: number, to: number, shapes: readonly Shape[], authored?: ReadonlyMap<Shape, Node>, keep?: Shape.Range): Reshaped {
   prepareLiterals(tr, shapes);
   const original = tr.doc.slice(from, to);
   if (original.openStart || original.openEnd) throw new RangeError('Reshape requires complete sibling blocks');
@@ -44,10 +43,8 @@ export function reshapeBlocks(tr: Transform, from: number, to: number, shapes: r
     const mapping = tr.mapping.slice(start);
     return { map: pos => mapping.map(pos), locate: pos => mapping.map(pos) };
   }
-  const gap = context.kept.length === 1 ? context.kept[0] : keep && context.kept.find(range =>
-    keep.from >= from + range.before.from && keep.to <= from + range.before.to);
-  if (gap) tr.step(new ReplaceAroundStep(from, to, from + gap.before.from, from + gap.before.to,
-    new Slice(withoutGap(replacement, gap.after), 0, 0), gap.after.from));
+  const gap = context.kept.length === 1 ? context.kept[0] : keep && context.kept.find(range => keep.from >= from + range.before.from && keep.to <= from + range.before.to);
+  if (gap) tr.step(new ReplaceAroundStep(from, to, from + gap.before.from, from + gap.before.to, new Slice(withoutGap(replacement, gap.after), 0, 0), gap.after.from));
   else tr.replaceWith(from, to, replacement);
   applyReadings(tr, from, shapes, authored);
   const replacementMap = tr.mapping.slice(start);
@@ -112,8 +109,10 @@ function literalRanges(shapes: readonly Shape[]): Shape.Range[] {
               case 'range':
                 ranges.push(piece);
                 break;
-              case 'text': break;
-              default: piece satisfies never;
+              case 'text':
+                break;
+              default:
+                piece satisfies never;
             }
           }
         }
@@ -128,16 +127,17 @@ class BuildContext {
   readonly kept: KeptText[] = [];
   readonly createdLists: number[] = [];
 
-  constructor(readonly document: Node, readonly from: number, readonly to: number,
-              readonly authored: ReadonlyMap<Shape, Node> | undefined) {}
+  constructor(readonly document: Node, readonly from: number, readonly to: number, readonly authored: ReadonlyMap<Shape, Node> | undefined) {}
 
   forest(shapes: readonly Shape[], original: Fragment): Fragment {
     const nodes: Node[] = [];
     let offset = 0;
     for (let index = 0; index < shapes.length; index++) {
       const node = this.node(shapes[index]!, offset, {
-        front: index ? null : original.firstChild, back: index === shapes.length - 1 ? original.lastChild : null,
-        outerFront: null, outerBack: null,
+        front: index ? null : original.firstChild,
+        back: index === shapes.length - 1 ? original.lastChild : null,
+        outerFront: null,
+        outerBack: null,
       });
       nodes.push(node);
       offset += node.nodeSize;
@@ -208,11 +208,12 @@ class BuildContext {
           content = this.document.slice(piece.from, piece.to).content;
           this.kept.push({
             before: { from: piece.from - this.from, to: piece.to - this.from },
-            after: { from: offset, to: offset + content.size }
+            after: { from: offset, to: offset + content.size },
           });
           break;
         }
-        default: return piece satisfies never;
+        default:
+          return piece satisfies never;
       }
       result = result.append(content);
       offset += content.size;
@@ -238,16 +239,19 @@ class BuildContext {
     const back = last && last === frames.outerBack ? null : (last ?? frames.back)?.attrs.spelling;
     let spelling = read && editorSpelling(read) !== undefined ? editorSpelling(read)
       : changedSpelling(type, shape.meaning, combine(type, front, back, ['front', 'ordinary']), content);
-    const start = (spelling as { start?: number } | null)?.start ?? 0;
+    const start = (spelling as { start?: number; } | null)?.start ?? 0;
     if (frames.front) spelling = reshaped(type, frames.front.type, frames.front.attrs.spelling, spelling);
     if (read?.type === 'callout' && frames.front?.type === type.schema.nodes.blockQuote) {
       // The first paragraph became the title, outside the body. Its following
       // boundary becomes the body's start; the retained block keeps its record.
       // The body starts after the title, so both sides contribute their blank lines.
       const body = content.childCount > 1 ? content.child(1) : null;
-      spelling = { ...(spelling as object), start: body && body === frames.front.maybeChild(1)
-        ? (frames.front.firstChild?.attrs.spelling?.trailingBlankLines ?? 1)
-          + (body.attrs.spelling?.leadingBlankLines ?? 0) : start };
+      spelling = {
+        ...(spelling as object),
+        start: body && body === frames.front.maybeChild(1)
+          ? (frames.front.firstChild?.attrs.spelling?.trailingBlankLines ?? 1)
+            + (body.attrs.spelling?.leadingBlankLines ?? 0) : start,
+      };
     }
     if (read && spelling && typeof spelling === 'object') {
       // Reading an owner's interior says nothing about the boundaries outside
@@ -270,8 +274,10 @@ function writtenText(type: NodeType, text: string): Fragment {
   const lines = text.split('\n');
   for (let index = 0; index < lines.length; index++) {
     if (index)
-      nodes.push(type.contentMatch.matchType(schema.nodes.lineEnding)
-        ? schema.nodes.lineEnding.create() : schema.text('\n'));
+      nodes.push(
+        type.contentMatch.matchType(schema.nodes.lineEnding)
+          ? schema.nodes.lineEnding.create() : schema.text('\n'),
+      );
     if (lines[index]) nodes.push(schema.text(lines[index]!));
   }
   return Fragment.fromArray(nodes);
@@ -280,14 +286,12 @@ function writtenText(type: NodeType, text: string): Fragment {
 function withoutGap(content: Fragment, gap: Shape.Range): Fragment {
   let frame = content;
   content.forEach((node, offset, index) => {
-    if (gap.from > offset && gap.to < offset + node.nodeSize) frame = frame.replaceChild(index,
-      node.replace(gap.from - offset - 1, gap.to - offset - 1, Slice.empty));
+    if (gap.from > offset && gap.to < offset + node.nodeSize) frame = frame.replaceChild(index, node.replace(gap.from - offset - 1, gap.to - offset - 1, Slice.empty));
   });
   return frame;
 }
 
-function applyReadings(tr: Transform, position: number, shapes: readonly Shape[], authored: ReadonlyMap<Shape,
-  Node> | undefined): void {
+function applyReadings(tr: Transform, position: number, shapes: readonly Shape[], authored: ReadonlyMap<Shape, Node> | undefined): void {
   if (!authored) return;
   for (const shape of shapes) {
     const node = tr.doc.nodeAt(position);

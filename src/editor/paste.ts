@@ -8,23 +8,18 @@
  *
  * Derived from prosemirror-view, https://github.com/ProseMirror/prosemirror-view. */
 
-import { Fragment, NodeRange, Slice, type Node, type NodeType, type ResolvedPos } from 'prosemirror-model';
-import { NodeSelection, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
-import { BlockSelection } from '../state/selection.js';
-import { Source } from '../source/index.js';
-import { getParser } from '../state/parser.js';
-import {
-  hasClipboardSlice, isInsideCarriedField, readCarriedTree,
-} from '../types/annotations.js';
-import { alignment, type Alignment } from '../types/schema.js';
-import { defaultUnparseOptions, unparseSlice } from '../unparse/unparse.js';
-import {
-  adaptToYAMLTarget, classifyYAMLSlice, isYAMLCodeBlock, peelOpenWrapperSlice, yamlSliceToBody,
-  type YAMLAdaptOptions, type YAMLSlice, type YAMLTarget,
-} from '../unparse/yamltransfer.js';
+import { Fragment, type Node, NodeRange, type NodeType, type ResolvedPos, Slice } from 'prosemirror-model';
+import { type EditorState, NodeSelection, Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import { fieldSource } from '../parse/field.js';
-import { insert, join, remove, replace, split, update, wrap } from '../transform/transform.js';
+import { Source } from '../source/index.js';
 import { isolateHistory } from '../state/history.js';
+import { getParser } from '../state/parser.js';
+import { BlockSelection } from '../state/selection.js';
+import { insert, join, remove, replace, split, update, wrap } from '../transform/transform.js';
+import { hasClipboardSlice, isInsideCarriedField, readCarriedTree } from '../types/annotations.js';
+import { type Alignment, alignment } from '../types/schema.js';
+import { defaultUnparseOptions, unparseSlice } from '../unparse/unparse.js';
+import { adaptToYAMLTarget, classifyYAMLSlice, isYAMLCodeBlock, peelOpenWrapperSlice, type YAMLAdaptOptions, type YAMLSlice, yamlSliceToBody, type YAMLTarget } from '../unparse/yamltransfer.js';
 
 /** Insert a clipboard slice, preserving the destination's structural ownership. */
 export function paste(state: EditorState, content: Slice, html = '', plainText?: string): Transaction | null {
@@ -55,7 +50,7 @@ function finishPaste(tr: Transaction): Transaction {
 }
 
 /** Classify a pasted slice for YAML containers and close open edges after peeling outer wrappers. */
-function closedYAMLSlice(content: Slice): { readonly classified: YAMLSlice; readonly closed: Slice } {
+function closedYAMLSlice(content: Slice): { readonly classified: YAMLSlice; readonly closed: Slice; } {
   const classified = classifyYAMLSlice(content);
   const closed = classified.kind === 'entries'
     ? new Slice(classified.entries, 0, 0)
@@ -207,8 +202,8 @@ function pasteIntoYAMLBlockSelection(
 }
 
 type EmptyYAMLPlaceholder =
-  | { readonly kind: 'collection'; readonly from: number; readonly to: number; readonly target: 'mapping' | 'sequence' }
-  | { readonly kind: 'value'; readonly from: number; readonly to: number };
+  | { readonly kind: 'collection'; readonly from: number; readonly to: number; readonly target: 'mapping' | 'sequence'; }
+  | { readonly kind: 'value'; readonly from: number; readonly to: number; };
 
 /** Target replacement range when the caret sits inside an empty YAML pair, sequence scalar, or named pair value. */
 function emptyYAMLPlaceholder(selection: Selection): EmptyYAMLPlaceholder | null {
@@ -217,9 +212,11 @@ function emptyYAMLPlaceholder(selection: Selection): EmptyYAMLPlaceholder | null
   const { yamlPair, yamlScalar, yamlSequence } = $from.doc.type.schema.nodes;
   if ($from.parent.type !== yamlScalar || $from.parent.content.size > 0 || $from.depth < 2) return null;
   const owner = $from.node(-1);
-  if (owner.type === yamlPair &&
-      owner.child(0).content.size === 0 && owner.child(1).content.size === 0 &&
-      $from.depth >= 3) {
+  if (
+    owner.type === yamlPair &&
+    owner.child(0).content.size === 0 && owner.child(1).content.size === 0 &&
+    $from.depth >= 3
+  ) {
     return { kind: 'collection', from: $from.before(-1), to: $from.after(-1), target: 'mapping' };
   }
   if (owner.type === yamlPair && $from.index(-1) === 1 && $from.depth >= 3) {
@@ -261,17 +258,17 @@ class PasteContext {
     }
     const selection = this.state.selection;
     const { paragraph, heading } = this.state.schema.nodes;
-    if (selection instanceof TextSelection && selection.$from.sameParent(selection.$to) &&
-        selection.$from.parentOffset > 0 &&
-        (selection.$from.parent.type === paragraph || selection.$from.parent.type === heading)) {
+    if (
+      selection instanceof TextSelection && selection.$from.sameParent(selection.$to) &&
+      selection.$from.parentOffset > 0 &&
+      (selection.$from.parent.type === paragraph || selection.$from.parent.type === heading)
+    ) {
       const field = singleField(slice.content);
       if (field) return { slice: new Slice(field.content, 0, 0), itemHead: false };
     }
     if (slice.content.size && itemHead(selection)) return { slice: closeSlice(slice, 0, 0), itemHead: true };
     return {
-      slice: closeSlice(slice,
-        slice.content.firstChild?.type === paragraph ? Math.min(1, slice.openStart) : 0,
-        slice.content.lastChild?.type === paragraph ? Math.min(1, slice.openEnd) : 0),
+      slice: closeSlice(slice, slice.content.firstChild?.type === paragraph ? Math.min(1, slice.openStart) : 0, slice.content.lastChild?.type === paragraph ? Math.min(1, slice.openEnd) : 0),
       itemHead: false,
     };
   }
@@ -280,8 +277,10 @@ class PasteContext {
   matrix(content: Fragment, dom: HTMLElement): Insertion | null {
     if (!content.childCount) return null;
     const rows = content.content.every(node => node.type.spec.tableRole === 'row');
-    const cells = content.content.every(node => node.type.spec.tableRole === 'cell' ||
-      node.type.spec.tableRole === 'header_cell');
+    const cells = content.content.every(node =>
+      node.type.spec.tableRole === 'cell' ||
+      node.type.spec.tableRole === 'header_cell'
+    );
     if (!rows && !cells) return null;
     const { table, tableRow } = this.state.schema.nodes;
     const body = rows ? content : Fragment.from(tableRow.create(null, content));
@@ -297,7 +296,7 @@ class PasteContext {
     }
     return {
       slice: new Slice(Fragment.from(table.create({ alignments }, body)), 0, 0),
-      itemHead: itemHead(this.state.selection)
+      itemHead: itemHead(this.state.selection),
     };
   }
 }
@@ -308,16 +307,14 @@ class PasteContext {
  */
 export function closeSlice(slice: Slice, openStart: number, openEnd: number): Slice {
   if (openStart < slice.openStart)
-    slice = new Slice(closeRange(slice.content, -1, openStart, slice.openStart, 0, slice.openEnd), openStart,
-      slice.openEnd);
+    slice = new Slice(closeRange(slice.content, -1, openStart, slice.openStart, 0, slice.openEnd), openStart, slice.openEnd);
   if (openEnd < slice.openEnd)
     slice = new Slice(closeRange(slice.content, 1, openEnd, slice.openEnd, 0, 0), slice.openStart, openEnd);
   return slice;
 }
 
 /** Recursively fill required children on one side of a fragment from outer depth `to` down to `from`. */
-function closeRange(fragment: Fragment, side: -1 | 1, from: number, to: number, depth: number,
-  openEnd: number): Fragment {
+function closeRange(fragment: Fragment, side: -1 | 1, from: number, to: number, depth: number, openEnd: number): Fragment {
   const node = side < 0 ? fragment.firstChild! : fragment.lastChild!;
   let inner = node.content;
   if (fragment.childCount > 1) openEnd = 0;
@@ -359,9 +356,11 @@ function insertBlocks(transaction: Transaction, content: Fragment): void {
   const { $from, $to } = selection;
   const { paragraph, footnoteDefinition } = transaction.doc.type.schema.nodes;
   const slice = new Slice(content, 0, 0);
-  if (!(selection instanceof TextSelection) || !$from.sameParent($to) ||
-      $from.parent.type !== paragraph || $from.depth <= 1 || $from.parentOffset !== 0 ||
-      $from.node(-1).type !== footnoteDefinition || !content.lastChild?.type.isInGroup('list')) {
+  if (
+    !(selection instanceof TextSelection) || !$from.sameParent($to) ||
+    $from.parent.type !== paragraph || $from.depth <= 1 || $from.parentOffset !== 0 ||
+    $from.node(-1).type !== footnoteDefinition || !content.lastChild?.type.isInGroup('list')
+  ) {
     replaceSelection(transaction, slice);
     return;
   }

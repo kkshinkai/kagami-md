@@ -6,15 +6,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
-import type { Mapping, Step } from 'prosemirror-transform';
+import type { Change, Changes } from '../state/changes.js';
 import { blanks } from '../unparse/frames.js';
-import {
-  closesFrontMatter, collectFrontMatterFences, continuesInto, exposesEmpty, itemRenumbered,
-  itemRepatterned, leavesFenceAtEnd, leavesOpenFence, listRespelled,
-} from '../unparse/influences.js';
+import { closesFrontMatter, collectFrontMatterFences, continuesInto, exposesEmpty, itemRenumbered, itemRepatterned, leavesFenceAtEnd, leavesOpenFence, listRespelled } from '../unparse/influences.js';
 import { dropsChild, KeptChildren, unitSeparator, unparse } from '../unparse/unparse.js';
 import { Closing, type DisambiguationContext, type Opening } from '../unparse/unparsed.js';
-import { changedRanges, type Change } from '../state/changes.js';
 import { boundaryText, frameCount, lineCount } from './frame.js';
 import { RetainedBlock, RetainedDoc, RetainedList } from './retained.js';
 import { Sequence } from './sequence.js';
@@ -35,13 +31,13 @@ interface Swept {
  * influence's trigger occurs, and kept unless that influence reaches it. Every other unit is
  * shared, by slicing the old sequence, without being looked at.
  */
-export function sweep(source: Source, doc: Node, steps: readonly Step[], mapping: Mapping): Swept {
-  return new SweepContext(source.properties, source.options, source, doc, mapping, changedRanges(steps, mapping)).document();
+export function sweep(source: Source, doc: Node, changes: Changes): Swept {
+  return new SweepContext(source.properties, source.options, source, doc, changes).document();
 }
 
 /** Write a document that has no file, once, unit by unit, through the same functions. */
 export function sweepDocument(doc: Node, properties: FileProperties, options: unparse.Options): Swept {
-  return new SweepContext(properties, options, null, doc, null, []).document();
+  return new SweepContext(properties, options, null, doc, null).document();
 }
 
 /** A child of the new parent inside a run, with the old unit standing at its mapped occurrence. */
@@ -77,15 +73,11 @@ class SweepContext {
   textChanged = false;
   /** The front matter fences among the lines written by this sweep (I5). */
   readonly fences = new Set<Opening.FrontMatterFence>();
-  readonly inverse: Mapping | null;
   /** Where the option keeps empty paragraphs, now and before the transaction (I10). */
   readonly kept: KeptChildren;
   readonly oldKept: KeptChildren | null;
 
-  constructor(readonly properties: FileProperties, readonly options: unparse.Options,
-    readonly before: Source | null, readonly doc: Node,
-    readonly mapping: Mapping | null, readonly changes: readonly Change[]) {
-    this.inverse = mapping && mapping.invert();
+  constructor(readonly properties: FileProperties, readonly options: unparse.Options, readonly before: Source | null, readonly doc: Node, readonly changes: Changes | null) {
     this.kept = new KeptChildren(doc, options);
     this.oldKept = before && new KeptChildren(before.doc, options);
   }
@@ -93,7 +85,7 @@ class SweepContext {
   document(): Swept {
     const before = this.before;
     const old = before?.tree.units ?? Sequence.of<Unit>([]);
-    const runs = before ? this.runs(old, this.doc, 0, 0, this.changes) : [this.fresh(this.doc)];
+    const runs = before ? this.runs(old, this.doc, 0, 0, this.changes!.ranges) : [this.fresh(this.doc)];
     const startChanged = !before || frameCount(before.doc, 'start') !== frameCount(this.doc, 'start');
     const endChanged = !before || frameCount(before.doc, 'end') !== frameCount(this.doc, 'end');
     let leading = before?.tree.leading ?? '';
@@ -110,8 +102,10 @@ class SweepContext {
       seeds.add(1);
     }
     const { kept, oldKept } = this;
-    if (oldKept &&
-      (mappedIndex(oldKept.first, runs) !== kept.first || mappedIndex(oldKept.last, runs) !== kept.last)) {
+    if (
+      oldKept &&
+      (mappedIndex(oldKept.first, runs) !== kept.first || mappedIndex(oldKept.last, runs) !== kept.last)
+    ) {
       // I10: only the old and new edge runs can have changed whether the option keeps them.
       for (let i = 0; i < kept.first; i++) seeds.add(i);
       for (let i = kept.last + 1; i < count; i++) seeds.add(i);
@@ -119,8 +113,7 @@ class SweepContext {
       for (let i = oldKept.last + 1; i < old.count; i++) seeds.add(mappedIndex(i, runs));
     }
     const root = new RootUnits(this, trailing, { old, parent: this.doc, runs });
-    const level = new LevelSweep(root.level, root, seeds,
-      startChanged, endChanged || trailing !== before?.tree.trailing);
+    const level = new LevelSweep(root.level, root, seeds, startChanged, endChanged || trailing !== before?.tree.trailing);
     let units = level.sweep();
     const firstIndex = root.firstIndex(units);
     const first = firstIndex < 0 ? null : units.get(firstIndex);
@@ -128,9 +121,11 @@ class SweepContext {
     // the file is not known to be free of such a line, so it is never left so. Written again, a
     // thematic break takes another spelling; a text that has none is moved off the start by a
     // blank line of the document's own.
-    if (!leading && first instanceof RetainedBlock && first.opening?.frontMatter &&
+    if (
+      !leading && first instanceof RetainedBlock && first.opening?.frontMatter &&
       (!before || first !== firstWritten(before.tree.units) || before.tree.leading ||
-        closesFrontMatter(first, this.fences))) {
+        closesFrontMatter(first, this.fences))
+    ) {
       units = root.rewriteFirst(units, firstIndex);
       if (units.get(firstIndex).opening?.frontMatter) leading = '\n';
     }
@@ -138,7 +133,7 @@ class SweepContext {
       leading = '\n'.repeat(frameCount(this.doc, 'start'));
     if (leading !== before?.tree.leading || trailing !== before?.tree.trailing) this.textChanged = true;
     const tree = before && units === before.tree.units && leading === before.tree.leading &&
-      trailing === before.tree.trailing ? before.tree : new RetainedDoc(leading, units, trailing);
+        trailing === before.tree.trailing ? before.tree : new RetainedDoc(leading, units, trailing);
     return { tree, textChanged: this.textChanged };
   }
 
@@ -150,8 +145,8 @@ class SweepContext {
    * @param oldBase Where the level's content starts in the document before the edit.
    * @param newBase Where it starts after.
    */
-  runs<T extends Unit>(old: Sequence<T>, parent: Node, oldBase: number, newBase: number,
-    changes: readonly Change[]): Run<T>[] {
+  runs<T extends Unit>(old: Sequence<T>, parent: Node, oldBase: number, newBase: number, changes: readonly Change[]): Run<T>[] {
+    const { mapping } = this.changes!;
     const runs: Run<T>[] = [];
     let shift = 0;
     for (let c = 0; c < changes.length;) {
@@ -170,8 +165,10 @@ class SweepContext {
         // change at either end itself is taken in too: what it inserts or removes there may belong
         // to the unit before, so that end does not map by the constant.
         const following = changes[c];
-        if (following && (following.from - oldBase <= last.position || following.start - newBase <= position ||
-          last.index === old.count)) {
+        if (
+          following && (following.from - oldBase <= last.position || following.start - newBase <= position ||
+            last.index === old.count)
+        ) {
           to = Math.max(to, following.to - oldBase);
           end = Math.max(end, following.end - newBase);
           c++;
@@ -195,8 +192,8 @@ class SweepContext {
       let offset = start;
       for (let i = index; i < next; i++) {
         const node = parent.child(i);
-        while (k < last.index && this.mapping!.map(oldBase + at, 1) < newBase + offset) at += old.get(k++).size;
-        const found = k < last.index && this.mapping!.map(oldBase + at, 1) === newBase + offset;
+        while (k < last.index && mapping.map(oldBase + at, 1) < newBase + offset) at += old.get(k++).size;
+        const found = k < last.index && mapping.map(oldBase + at, 1) === newBase + offset;
         entries.push(this.entry(node, found ? old.get(k) : null, found ? k : -1, oldBase + at, newBase + offset));
         offset += node.nodeSize;
       }
@@ -207,28 +204,27 @@ class SweepContext {
     return runs;
   }
 
-  private entry<T extends Unit>(node: Node, old: T | null, before: number, oldPosition: number,
-    position: number): Entry<T> {
+  private entry<T extends Unit>(node: Node, old: T | null, before: number, oldPosition: number, position: number): Entry<T> {
     const kept = old !== null && old.node === node && this.survives(oldPosition, old.size, position, node.nodeSize);
     if (kept || !node.type.isInGroup('list')) return { node, old, before, kept, items: null };
-    if (old instanceof RetainedList && this.survives(oldPosition, old.size, position, node.nodeSize) &&
-      this.inside(oldPosition, old.size, position, node.nodeSize)) {
-      const inner = this.changes.filter(change => change.from < oldPosition + old.size && change.to > oldPosition);
-      return { node, old, before, kept, items: { old: old.items, parent: node,
-        runs: this.runs(old.items, node, oldPosition + 1, position + 1, inner) } };
+    if (
+      old instanceof RetainedList && this.survives(oldPosition, old.size, position, node.nodeSize) &&
+      this.inside(oldPosition, old.size, position, node.nodeSize)
+    ) {
+      const inner = this.changes!.ranges.filter(change => change.from < oldPosition + old.size && change.to > oldPosition);
+      return { node, old, before, kept, items: { old: old.items, parent: node, runs: this.runs(old.items, node, oldPosition + 1, position + 1, inner) } };
     }
     // The list's shell changed: its items are matched one by one, each with the old item at its
     // mapped occurrence, wherever that stood.
     const entries: Entry<RetainedBlock>[] = [];
     node.forEach((child, offset) => entries.push(this.item(node, child, position + 1 + offset)));
-    return { node, old, before, kept, items: { old: Sequence.of([]), parent: node,
-      runs: [{ from: 0, to: 0, index: 0, entries }] } };
+    return { node, old, before, kept, items: { old: Sequence.of([]), parent: node, runs: [{ from: 0, to: 0, index: 0, entries }] } };
   }
 
   /** The old item at a new item's mapped occurrence. Under another spelling of its list it is written again (I7). */
   private item(list: Node, node: Node, position: number): Entry<RetainedBlock> {
     const units = this.before!.tree.units;
-    const at = this.inverse!.map(position, 1);
+    const at = this.changes!.inverse.map(position, 1);
     const root = at < units.size ? units.atEditor(at) : null;
     const inner = root ? at - root.editor - 1 : -1;
     if (!(root?.unit instanceof RetainedList) || inner < 0 || inner >= root.unit.items.size)
@@ -243,23 +239,32 @@ class SweepContext {
   /** A document without a file: one run of new children. */
   private fresh(parent: Node): Run<Unit> {
     const entries: Entry<Unit>[] = [];
-    parent.forEach(node => entries.push({ node, old: null, before: -1, kept: false, items: node.type.isInGroup('list')
-      ? { old: Sequence.of([]), parent: node, runs: [this.fresh(node) as Run<RetainedBlock>] } : null }));
+    parent.forEach(node => entries.push({
+      node,
+      old: null,
+      before: -1,
+      kept: false,
+      items: node.type.isInGroup('list')
+        ? { old: Sequence.of([]), parent: node, runs: [this.fresh(node) as Run<RetainedBlock>] } : null,
+    }));
     return { from: 0, to: 0, index: 0, entries };
   }
 
   /** Whether an old node's range maps exactly onto a new one, neither edge deleted. */
   private survives(oldPosition: number, oldSize: number, position: number, size: number): boolean {
-    const start = this.mapping!.mapResult(oldPosition, 1);
-    const end = this.mapping!.mapResult(oldPosition + oldSize, -1);
+    const { mapping } = this.changes!;
+    const start = mapping.mapResult(oldPosition, 1);
+    const end = mapping.mapResult(oldPosition + oldSize, -1);
     return !start.deleted && !end.deleted && start.pos === position && end.pos === position + size;
   }
 
   /** Whether every change that reaches a list lies inside its items, on both sides of the edit. */
   private inside(oldPosition: number, oldSize: number, position: number, size: number): boolean {
-    return this.changes.every(change => change.to <= oldPosition || change.from >= oldPosition + oldSize ||
+    return this.changes!.ranges.every(change =>
+      change.to <= oldPosition || change.from >= oldPosition + oldSize ||
       change.from > oldPosition && change.to < oldPosition + oldSize &&
-        change.start > position && change.end < position + size);
+        change.start > position && change.end < position + size
+    );
   }
 
   write(node: Node, old: RetainedBlock | null, context: DisambiguationContext): RetainedBlock {
@@ -268,8 +273,7 @@ class SweepContext {
       this.textChanged = true;
       collectFrontMatterFences(written.body, this.fences);
     }
-    return new RetainedBlock(node, old?.leading ?? '', written.body, old?.trailing ?? '', written.opening,
-      written.closing);
+    return new RetainedBlock(node, old?.leading ?? '', written.body, old?.trailing ?? '', written.opening, written.closing);
   }
 
   frame(block: RetainedBlock, leading: string, trailing: string): RetainedBlock {
@@ -326,8 +330,7 @@ class LevelSweep<T extends Unit> {
   private lastBefore = -1;
   private changed = false;
 
-  constructor(readonly level: Level<T>, readonly units: Units<T>, readonly seeds: ReadonlySet<number>,
-    readonly startChanged: boolean, readonly endChanged: boolean) {
+  constructor(readonly level: Level<T>, readonly units: Units<T>, readonly seeds: ReadonlySet<number>, readonly startChanged: boolean, readonly endChanged: boolean) {
     this.open = startChanged;
   }
 
@@ -367,8 +370,10 @@ class LevelSweep<T extends Unit> {
     const at = this.lastIndex(this.out, 0);
     let left = at < 0 ? null : this.out.get(at);
     // I1: a fence that nothing followed now has a follower. An omitted child is none.
-    if (left && !this.units.drops(index) && leavesOpenFence(left) &&
-      !followedBefore(this.level.old, this.lastBefore, this.units.followedBefore)) {
+    if (
+      left && !this.units.drops(index) && leavesOpenFence(left) &&
+      !followedBefore(this.level.old, this.lastBefore, this.units.followedBefore)
+    ) {
       const before = this.lastIndex(this.out.slice(0, at), 0);
       left = this.units.close(at, left, before < 0 ? null : this.out.get(before), this.lastBefore);
       this.replace(at, left);
@@ -507,9 +512,14 @@ class RootUnits implements Units<Unit> {
     const doc = this.sweep.doc;
     const followed = this.followed(index);
     return {
-      column: 0, laterColumn: 0, preceding: left?.closing ?? null,
-      followed, terminated: this.terminated(index, followed),
-      parent: doc, index, loose: true,
+      column: 0,
+      laterColumn: 0,
+      preceding: left?.closing ?? null,
+      followed,
+      terminated: this.terminated(index, followed),
+      parent: doc,
+      index,
+      loose: true,
     };
   }
 
@@ -553,8 +563,7 @@ class RootUnits implements Units<Unit> {
     const level = entry.items ?? { old: old!.items, parent: entry.node, runs: [] };
     const seeds = new Set([0]);
     if (edge) seeds.add(entry.node.childCount - 1);
-    const units = new ItemUnits(this.sweep, entry.node, left, this.followed(index),
-      followedBefore(this.level.old, entry.before, false), level.old);
+    const units = new ItemUnits(this.sweep, entry.node, left, this.followed(index), followedBefore(this.level.old, entry.before, false), level.old);
     const items = new LevelSweep(level, units, seeds, false, false).sweep();
     if (entry.kept && items === old!.items) return old!;
     return new RetainedList(entry.node, old?.leading ?? '', items, old?.trailing ?? '');
@@ -571,8 +580,7 @@ class RootUnits implements Units<Unit> {
 
   private start(unit: Unit, lines: number): Unit {
     if (unit instanceof RetainedBlock) return this.sweep.frame(unit, boundaryText(unit.leading, lines), unit.trailing);
-    return this.sweep.frameList(unit, boundaryText(unit.leading, lines + blanks(unit.node, 'start')), unit.items,
-      unit.trailing);
+    return this.sweep.frameList(unit, boundaryText(unit.leading, lines + blanks(unit.node, 'start')), unit.items, unit.trailing);
   }
 
   /** A unit's end: the blank lines it owns after its last line, and that line's ending. */
@@ -601,8 +609,7 @@ class ItemUnits implements Units<RetainedBlock> {
    * @param followedBefore Whether text followed it in the old file.
    * @param items The list's old items.
    */
-  constructor(readonly sweep: SweepContext, readonly list: Node, readonly left: Unit | null,
-    readonly followed: boolean, readonly followedBefore: boolean, readonly items: Sequence<RetainedBlock>) {}
+  constructor(readonly sweep: SweepContext, readonly list: Node, readonly left: Unit | null, readonly followed: boolean, readonly followedBefore: boolean, readonly items: Sequence<RetainedBlock>) {}
 
   drops(_index: number): boolean { return false; }
 
@@ -631,9 +638,14 @@ class ItemUnits implements Units<RetainedBlock> {
   private place(index: number, left: RetainedBlock | null): DisambiguationContext {
     const followed = index + 1 < this.list.childCount || this.followed;
     return {
-      column: 0, laterColumn: 0, preceding: (left ?? this.left)?.closing ?? null,
-      followed, terminated: followed || this.terminated(index),
-      parent: this.list, index, loose: this.list.attrs.spelling?.tight === false,
+      column: 0,
+      laterColumn: 0,
+      preceding: (left ?? this.left)?.closing ?? null,
+      followed,
+      terminated: followed || this.terminated(index),
+      parent: this.list,
+      index,
+      loose: this.list.attrs.spelling?.tight === false,
     };
   }
 
@@ -694,14 +706,14 @@ function mappedIndex<T extends Unit>(index: number, runs: readonly Run<T>[]): nu
 }
 
 /** The unit holding a position, or the end: its index and start. */
-function unitAt(units: Sequence<Unit>, position: number): { index: number; position: number } {
+function unitAt(units: Sequence<Unit>, position: number): { index: number; position: number; } {
   if (position >= units.size) return { index: units.count, position: units.size };
   const found = units.atEditor(Math.max(0, position));
   return { index: found.index, position: found.editor };
 }
 
 /** The first unit boundary at or after a position: its index and position. */
-function unitAfter(units: Sequence<Unit>, position: number): { index: number; position: number } {
+function unitAfter(units: Sequence<Unit>, position: number): { index: number; position: number; } {
   if (position >= units.size) return { index: units.count, position: units.size };
   if (position <= 0) return { index: 0, position: 0 };
   const found = units.atEditor(position);

@@ -5,11 +5,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Fragment, Slice, type Node, type NodeType, type Schema } from 'prosemirror-model';
+import { Fragment, type Node, type NodeType, type Schema, Slice } from 'prosemirror-model';
 import { parseYAML } from '../parse/parse.js';
-import {
-  YAMLFrontMatterSyntax, YAMLMappingSyntax, YAMLSequenceSyntax, parseFrontmatter, readYAML, type Parser,
-} from '../syntax/index.js';
+import { parseFrontmatter, type Parser, readYAML, YAMLFrontMatterSyntax, YAMLMappingSyntax, YAMLSequenceSyntax } from '../syntax/index.js';
 import { schema } from '../types/schema.js';
 import { unparseAlone } from './unparse.js';
 import { unparseYAML, unparseYAMLBody } from './yaml.js';
@@ -103,8 +101,10 @@ export function classifyYAMLSlice(slice: Slice): YAMLSlice {
     return { kind: 'none' };
   }
   const first = slice.content.firstChild!;
-  if (first.type === schema.nodes.yamlFrontMatter &&
-      (slice.openStart === 0 || slice.openEnd === 0 || slice.content.childCount > 1)) {
+  if (
+    first.type === schema.nodes.yamlFrontMatter &&
+    (slice.openStart === 0 || slice.openEnd === 0 || slice.content.childCount > 1)
+  ) {
     return { kind: 'document', content: slice.content, openStart: slice.openStart, openEnd: slice.openEnd };
   }
   if (!slice.content.content.every(isYAMLTransferNode)) {
@@ -136,8 +136,10 @@ export function classifyYAMLSlice(slice: Slice): YAMLSlice {
   let container: YAMLContainerKind = 'mapping';
   if (containerType === schema.nodes.yamlSequence) {
     container = 'sequence';
-  } else if (containerType === null && content.childCount === 1 &&
-      content.firstChild!.type === schema.nodes.yamlScalar) {
+  } else if (
+    containerType === null && content.childCount === 1 &&
+    content.firstChild!.type === schema.nodes.yamlScalar
+  ) {
     container = 'scalar';
   }
   return { kind: 'entries', entries: content, container };
@@ -241,7 +243,7 @@ export function renderYAMLFragmentForHTML(fragment: Fragment): Fragment {
 export function yamlSliceToBody(
   slice: Slice,
   allowLeadingFrontMatter: boolean,
-): { readonly slice: Slice; readonly converted: boolean } {
+): { readonly slice: Slice; readonly converted: boolean; } {
   const classified = classifyYAMLSlice(slice);
   switch (classified.kind) {
     case 'none':
@@ -296,9 +298,11 @@ export function parseYAMLCodeBlock(node: Node, targetSchema: Schema, parser?: Pa
     return null;
   }
   const file = parser.parseFile(source);
-  if (file.document.frontMatter instanceof YAMLFrontMatterSyntax &&
-      file.document.children.length === 0 &&
-      file.document.frontMatter.root.children.length > 0) {
+  if (
+    file.document.frontMatter instanceof YAMLFrontMatterSyntax &&
+    file.document.children.length === 0 &&
+    file.document.frontMatter.root.children.length > 0
+  ) {
     return parseYAML(file.document.frontMatter.root, targetSchema);
   }
   return null;
@@ -428,15 +432,15 @@ class YAMLTargetAdapter {
     const content = text ? this.targetSchema.text(text) : null;
     const attrs = !text && quoteEmpty
       ? {
-          tag: 'string',
-          spelling: {
-            style: 'doubleQuoted' as const,
-            commentBefore: null,
-            trailingComment: null,
-            blankLineBefore: false,
-            explicitTag: null,
-          },
-        }
+        tag: 'string',
+        spelling: {
+          style: 'doubleQuoted' as const,
+          commentBefore: null,
+          trailingComment: null,
+          blankLineBefore: false,
+          explicitTag: null,
+        },
+      }
       : { tag: 'string' };
     return this.targetSchema.nodes.yamlScalar.create(attrs, content);
   }

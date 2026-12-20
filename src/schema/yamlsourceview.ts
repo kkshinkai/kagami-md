@@ -21,24 +21,31 @@ export class YAMLSourceView {
   get onDidChangeOptions() { return this._onDidChangeOptions.event; }
   private readonly readOnly = new Compartment();
 
-  constructor(place: HTMLElement, markdown: string, selection: YAMLSourceView.Selection | null,
-    onUpdate: () => void, onError: (error: unknown) => void, options: Partial<YAMLSourceView.Options> = {}) {
+  constructor(place: HTMLElement, markdown: string, selection: YAMLSourceView.Selection | null, onUpdate: () => void, onError: (error: unknown) => void, options: Partial<YAMLSourceView.Options> = {}) {
     validateOptions(options);
     this.options = Object.freeze({ readOnly: options.readOnly ?? false });
     const anchor = clamp(selection?.anchor ?? 0, markdown.length);
     const head = clamp(selection?.head ?? selection?.anchor ?? 0, markdown.length);
-    const state = EditorState.create({ doc: markdown, selection: { anchor, head }, extensions: [
-      this.readOnly.of([EditorState.readOnly.of(this.options.readOnly), EditorView.editable.of(!this.options.readOnly)]),
-      history(), keymap.of([...defaultKeymap, ...historyKeymap]), lineNumbers(), EditorView.lineWrapping,
-      EditorView.contentAttributes.of({ 'aria-label': 'Markdown source', spellcheck: 'false' }),
-      EditorView.updateListener.of(onUpdate), EditorView.exceptionSink.of(onError),
-    ] });
+    const state = EditorState.create({
+      doc: markdown,
+      selection: { anchor, head },
+      extensions: [
+        this.readOnly.of([EditorState.readOnly.of(this.options.readOnly), EditorView.editable.of(!this.options.readOnly)]),
+        history(),
+        keymap.of([...defaultKeymap, ...historyKeymap]),
+        lineNumbers(),
+        EditorView.lineWrapping,
+        EditorView.contentAttributes.of({ 'aria-label': 'Markdown source', spellcheck: 'false' }),
+        EditorView.updateListener.of(onUpdate),
+        EditorView.exceptionSink.of(onError),
+      ],
+    });
     this.view = new EditorView({ parent: place, state, scrollTo: EditorView.scrollIntoView(state.selection.main) });
     this.element = this.view.dom;
     this.inputElement = this.view.contentDOM;
   }
 
-  read(): { markdown: string; selection: YAMLSourceView.Selection } {
+  read(): { markdown: string; selection: YAMLSourceView.Selection; } {
     const { anchor, head } = this.view.state.selection.main;
     return { markdown: this.view.state.doc.toString(), selection: { anchor, head } };
   }
@@ -52,10 +59,14 @@ export class YAMLSourceView {
     const selection = typeof position === 'string' ? { anchor: offset, head: offset } : position;
     if (!Number.isInteger(selection.anchor) || !Number.isInteger(selection.head))
       throw new RangeError('Source positions must be integer UTF-16 offsets');
-    this.view.dispatch({ selection: {
-      anchor: clamp(selection.anchor, this.view.state.doc.length),
-      head: clamp(selection.head, this.view.state.doc.length),
-    }, scrollIntoView: true, annotations: Transaction.addToHistory.of(false) });
+    this.view.dispatch({
+      selection: {
+        anchor: clamp(selection.anchor, this.view.state.doc.length),
+        head: clamp(selection.head, this.view.state.doc.length),
+      },
+      scrollIntoView: true,
+      annotations: Transaction.addToHistory.of(false),
+    });
   }
 
   getOptions(): Readonly<YAMLSourceView.Options> {
@@ -70,8 +81,7 @@ export class YAMLSourceView {
     const readOnly = options.readOnly;
     this.options = Object.freeze({ readOnly });
     this.view.dispatch({
-      effects: this.readOnly.reconfigure([EditorState.readOnly.of(readOnly),
-        EditorView.editable.of(!readOnly)])
+      effects: this.readOnly.reconfigure([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
     });
     this._onDidChangeOptions.fire(Object.freeze({ changed: Object.freeze({ readOnly: true }) }));
   }
@@ -93,7 +103,11 @@ export class YAMLSourceView {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    try { this.view.destroy(); } finally { this._onDidChangeOptions.dispose(); }
+    try {
+      this.view.destroy();
+    } finally {
+      this._onDidChangeOptions.dispose();
+    }
   }
   private assertAlive(): void {
     if (this.destroyed) throw new Error('YAMLSourceView is destroyed');
@@ -102,13 +116,20 @@ export class YAMLSourceView {
 
 export namespace YAMLSourceView {
   /** A selection in the temporary source text. */
-  export interface Selection { readonly anchor: number; readonly head: number }
+  export interface Selection {
+    readonly anchor: number;
+    readonly head: number;
+  }
 
   /** The source editor's supported option. */
-  export interface Options { readonly readOnly: boolean }
+  export interface Options {
+    readonly readOnly: boolean;
+  }
 
   /** An option update observed by the temporary source editor's owner. */
-  export interface OptionsChange { readonly changed: { readonly readOnly?: true } }
+  export interface OptionsChange {
+    readonly changed: { readonly readOnly?: true; };
+  }
 }
 
 function clamp(position: number, size: number): number { return Math.max(0, Math.min(size, position)); }

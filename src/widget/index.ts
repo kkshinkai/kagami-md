@@ -5,10 +5,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-export { KagamiWidgets } from './widgets.js';
-export { Menu } from './menu.js';
+export { CompletionList } from './completion.js';
+export { calloutIcons, createIcon, frontmatterValueTypeIcons, icons } from './icon.js';
 export { List } from './list.js';
+export { Menu } from './menu.js';
 export { Picker } from './picker.js';
 export { Popup } from './popup.js';
-export { CompletionList } from './completion.js';
-export { createIcon, calloutIcons, frontmatterValueTypeIcons, icons } from './icon.js';
+export { KagamiWidgets } from './widgets.js';

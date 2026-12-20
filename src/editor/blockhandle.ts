@@ -5,12 +5,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { DOMNode } from './dom.js';
 import type { EditorView } from 'prosemirror-view';
 import { canRunCommand } from '../state/input.js';
-import { BlockSelection, blockRangeForHandle, type BlockRange } from '../state/selection.js';
-import { localScale, positionOverlay, unionRects } from './coords.js';
+import { type BlockRange, blockRangeForHandle, BlockSelection } from '../state/selection.js';
 import type { BlockLayout, HandleLane, RenderedBlock } from './blockdrag.js';
+import { localScale, positionOverlay, unionRects } from './coords.js';
+import type { DOMNode } from './dom.js';
 import { routeHistoryKey } from './input.js';
 
 /** A draggable block button whose bar expands inside a stable hit area on hover. */
@@ -72,8 +72,7 @@ export class BlockHandle {
       selection = current;
     } else {
       const backward = current.anchor > current.head;
-      selection = BlockSelection.create(state.doc, backward ? source.to : source.from,
-        backward ? source.from : source.to);
+      selection = BlockSelection.create(state.doc, backward ? source.to : source.from, backward ? source.from : source.to);
     }
     this.view.dispatch(state.tr.setSelection(selection));
     this.view.focus();
@@ -92,8 +91,10 @@ export class BlockHandle {
     const lane = this.layout.atPoint(lanes, event.clientX, event.clientY);
     const left = Math.min(...lanes.map(item => item.left));
     const target = event.target as Element;
-    if (!lane || event.clientX < left - 16 * scale.x ||
-        target.nodeType === 1 && target.closest('button,[role="button"],input')) return this.hide();
+    if (
+      !lane || event.clientX < left - 16 * scale.x ||
+      target.nodeType === 1 && target.closest('button,[role="button"],input')
+    ) return this.hide();
     const changed = this.lane?.block.from !== lane.block.from;
     this.lane = lane;
     if (changed) {
@@ -111,8 +112,10 @@ export class BlockHandle {
     if (!this.lane) return;
     const { block, center, left, right } = this.lane;
     const source = this.source()!;
-    const members = (measured ?? this.layout.measure()).filter(block => block.from >= source.from &&
-      block.to <= source.to);
+    const members = (measured ?? this.layout.measure()).filter(block =>
+      block.from >= source.from &&
+      block.to <= source.to
+    );
     const rect = unionRects(members.map(block => block.rect));
     const scale = localScale(this.host);
     // The resolved source may extend coverage only when this owner is one of its frontier

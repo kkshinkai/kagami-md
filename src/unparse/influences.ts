@@ -7,9 +7,9 @@
 
 import type { Node } from 'prosemirror-model';
 import type { RetainedBlock, RetainedList } from '../source/index.js';
+import { schema } from '../types/schema.js';
 import { expressesEmpty, itemPattern, numberedByIndex } from './frames.js';
 import { frontMatterFence } from './markers.js';
-import { schema } from '../types/schema.js';
 import { blockBoundary } from './separators.js';
 import type { Closing, Opening } from './unparsed.js';
 
@@ -34,8 +34,7 @@ export function leavesOpenFence(left: RetainedBlock | RetainedList): boolean {
  *
  * @param list The list both are items of, or null when they are not items of one list.
  */
-export function continuesInto(left: RetainedBlock | RetainedList, right: RetainedBlock | RetainedList,
-  list: Node | null): boolean {
+export function continuesInto(left: RetainedBlock | RetainedList, right: RetainedBlock | RetainedList, list: Node | null): boolean {
   return blockBoundary(right.node, left.closing, right.opening, list ? { sameList: true, loose: true } : null) === null;
 }
 

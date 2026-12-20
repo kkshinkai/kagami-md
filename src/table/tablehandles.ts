@@ -5,16 +5,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { routeHistoryKey } from '../editor/input.js';
-import { canRunCommand, compositionState } from '../state/input.js';
-import { TextSelection, type EditorState } from 'prosemirror-state';
+import { type EditorState, TextSelection } from 'prosemirror-state';
 import { cellAround, CellSelection, type Rect } from 'prosemirror-tables';
-import { elementRect, syncControlExpanded, unregisteredControl, type RegisteredControl } from '../editor/widget.js';
 import type { KagamiMD } from '../editor/editor.js';
+import { routeHistoryKey } from '../editor/input.js';
+import { elementRect, type RegisteredControl, syncControlExpanded, unregisteredControl } from '../editor/widget.js';
 import type { EditorLoc } from '../source/index.js';
-import {
-  insertTableAxis, moveTableColumn, moveTableRow, tableGrid,
-} from './table.js';
+import { canRunCommand, compositionState } from '../state/input.js';
+import { insertTableAxis, moveTableColumn, moveTableRow, tableGrid } from './table.js';
 import { TableDrag } from './tabledrag.js';
 import { tableStructuralRevision, type TableView } from './tableview.js';
 
@@ -191,7 +189,7 @@ export class TableHandles {
     const cell = this.selectionRect();
     const selection = this.owner.view.state.selection;
     this.activeCell = available && cell && (selection instanceof TextSelection ||
-      cell.bottom === cell.top + 1 && cell.right === cell.left + 1)
+        cell.bottom === cell.top + 1 && cell.right === cell.left + 1)
       ? { row: cell.top, column: cell.left } : null;
     const rect = selection instanceof CellSelection ? cell : null;
     this.selectedRect = rect;
@@ -359,8 +357,10 @@ export class TableHandles {
 
   /** Position live controls and their selection outline without changing logical ownership when clipped. */
   layout = (): void => {
-    if (this.owner.view.isDestroyed || !this.owner.dom.isConnected || this.controls.hidden ||
-        !this.liveHandles.size && !this.selectedRect) return;
+    if (
+      this.owner.view.isDestroyed || !this.owner.dom.isConnected || this.controls.hidden ||
+      !this.liveHandles.size && !this.selectedRect
+    ) return;
     const geometry: TableLayout = {
       outer: this.owner.dom.getBoundingClientRect(),
       port: this.owner.scrollDOM.getBoundingClientRect(),
@@ -509,12 +509,23 @@ export class TableHandles {
     switch (axis) {
       case 'row':
         editor.widgets.clickControl(Object.freeze({
-          type: 'table-row', controlId, pos: pos as EditorLoc, rect, index, count: map.height,
+          type: 'table-row',
+          controlId,
+          pos: pos as EditorLoc,
+          rect,
+          index,
+          count: map.height,
         }));
         return;
       case 'column':
         editor.widgets.clickControl(Object.freeze({
-          type: 'table-column', controlId, pos: pos as EditorLoc, rect, index, count: map.width, align: this.columnAlign(index),
+          type: 'table-column',
+          controlId,
+          pos: pos as EditorLoc,
+          rect,
+          index,
+          count: map.width,
+          align: this.columnAlign(index),
         }));
         return;
     }
@@ -529,9 +540,11 @@ export class TableHandles {
     const key = `${axis}-${index}`;
     /** Resolve this exact mounted occurrence, including during synchronous editor state updates. */
     const livePos = (): number | undefined => {
-      if (this.destroyed || this.owner.view.isDestroyed || this.revision !== revision ||
-          this.liveHandles.get(key)?.button !== button || this.controls.parentNode !== this.owner.dom ||
-          mount.parentNode !== this.controls || button.parentNode !== mount)
+      if (
+        this.destroyed || this.owner.view.isDestroyed || this.revision !== revision ||
+        this.liveHandles.get(key)?.button !== button || this.controls.parentNode !== this.owner.dom ||
+        mount.parentNode !== this.controls || button.parentNode !== mount
+      )
         return undefined;
       const pos = this.owner.getPos();
       return pos !== undefined && tableStructuralRevision(this.owner.view.state, pos) === revision ? pos : undefined;
@@ -569,8 +582,10 @@ export class TableHandles {
   private handleKeyDown(event: KeyboardEvent): boolean {
     if (this.owner.view.isDestroyed) return false;
     if (routeHistoryKey(this.owner.view, event)) return true;
-    if (event.altKey || !(event.metaKey || event.ctrlKey) || !this.selected ||
-        this.handle(event) !== this.selectedHandle.button) return false;
+    if (
+      event.altKey || !(event.metaKey || event.ctrlKey) || !this.selected ||
+      this.handle(event) !== this.selectedHandle.button
+    ) return false;
     switch (event.key.toLowerCase()) {
       case 'v':
         // Give the browser's paste default action back to the editable DOM.
@@ -614,8 +629,10 @@ export class TableHandles {
 
   /** Leave composing keys to the input method and use axis arrows to move the focused target. */
   private handleKey = (event: KeyboardEvent): void => {
-    if (event.isComposing || event.keyCode === 229 || this.owner.view.composing ||
-        compositionState(this.owner.view.state)?.isComposing) return;
+    if (
+      event.isComposing || event.keyCode === 229 || this.owner.view.composing ||
+      compositionState(this.owner.view.state)?.isComposing
+    ) return;
     if (this.handleKeyDown(event)) {
       event.stopPropagation();
       return;

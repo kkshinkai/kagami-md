@@ -5,10 +5,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Fragment, Slice, type Node, type ResolvedPos, type Schema } from 'prosemirror-model';
-import { Selection, TextSelection, type SelectionBookmark, type Transaction } from 'prosemirror-state';
+import { Fragment, type Node, type ResolvedPos, type Schema, Slice } from 'prosemirror-model';
+import { Selection, type SelectionBookmark, TextSelection, type Transaction } from 'prosemirror-state';
 import type { Mappable } from 'prosemirror-transform';
-import { insert, remove, replace, type PositionMapping, type Shape } from '../transform/transform.js';
+import { insert, type PositionMapping, remove, replace, type Shape } from '../transform/transform.js';
 import { schema } from '../types/schema.js';
 import { adaptToYAMLTarget, isYAMLCodeBlock, isYAMLTransferNode } from '../unparse/yamltransfer.js';
 import { meaning } from './meaning.js';
@@ -47,9 +47,11 @@ export class BlockSelection extends Selection {
     super($anchor, $head);
     const doc = $anchor.doc;
     if (!isBlockRange(doc, this.from, this.to)) throw new RangeError('Invalid block selection');
-    if (anchorBlock &&
-        (!isBlockRange(doc, anchorBlock.from, anchorBlock.to) || anchorBlock.from < this.from ||
-        anchorBlock.to > this.to)) {
+    if (
+      anchorBlock &&
+      (!isBlockRange(doc, anchorBlock.from, anchorBlock.to) || anchorBlock.from < this.from ||
+        anchorBlock.to > this.to)
+    ) {
       throw new RangeError('Invalid block anchor');
     }
     const blocks = selectedBlocks(doc, this);
@@ -156,8 +158,7 @@ function replacementTargetRange(doc: Node, selection: BlockSelection, content: S
   const storageRange = blockStorageRange(doc, selection);
   const { $from, $to } = selection;
   if (content.openStart > 0 || content.openEnd > 0) {
-    const inYAMLSubtree =
-      $from.depth >= 2 && $to.pos <= $from.end(1) && $from.node(1).type === schema.nodes.yamlFrontMatter;
+    const inYAMLSubtree = $from.depth >= 2 && $to.pos <= $from.end(1) && $from.node(1).type === schema.nodes.yamlFrontMatter;
     return inYAMLSubtree ? { from: selection.from, to: selection.to } : storageRange;
   }
   const inYAMLCollection = $from.parent.type.isInGroup('yamlCollection') && $to.parent === $from.parent;
@@ -219,8 +220,7 @@ function insertReplacementNode(
   const { listItem, yamlMapping, yamlPair, yamlSequence } = trSchema.nodes;
   if (insertParent.type === yamlMapping || insertParent.type === yamlSequence) {
     // Already compatible YAML entries keep their own explicit tag and quote spelling instead of copying neighbor frames.
-    const compatible =
-      (insertParent.type === yamlMapping && node.type === yamlPair) ||
+    const compatible = (insertParent.type === yamlMapping && node.type === yamlPair) ||
       (insertParent.type === yamlSequence && node.type.isInGroup('yamlNode'));
     if (compatible) {
       replace(tr, pos, pos, new Slice(Fragment.from(node), 0, 0));
@@ -270,14 +270,12 @@ class BlockBookmark implements SelectionBookmark {
   map(mapping: Mappable): BlockBookmark {
     const forward = this.anchor < this.head;
     // Exclude insertion at either outside edge. Preserve direction for Shift extension and Undo.
-    return new BlockBookmark(mapping.map(this.anchor, forward ? 1 : -1), mapping.map(this.head, forward ? -1 : 1),
-      { from: mapping.map(this.anchorBlock.from, 1), to: mapping.map(this.anchorBlock.to, -1) });
+    return new BlockBookmark(mapping.map(this.anchor, forward ? 1 : -1), mapping.map(this.head, forward ? -1 : 1), { from: mapping.map(this.anchorBlock.from, 1), to: mapping.map(this.anchorBlock.to, -1) });
   }
 
   resolve(doc: Node): Selection {
     if (isBlockRange(doc, Math.min(this.anchor, this.head), Math.max(this.anchor, this.head))) {
-      return BlockSelection.create(doc, this.anchor, this.head,
-        isBlockRange(doc, this.anchorBlock.from, this.anchorBlock.to) ? this.anchorBlock : undefined);
+      return BlockSelection.create(doc, this.anchor, this.head, isBlockRange(doc, this.anchorBlock.from, this.anchorBlock.to) ? this.anchorBlock : undefined);
     }
     // Deletion/reclassification may remove the entire interval. Its bookmark then resolves to
     // a legal native selection instead of resurrecting a block range inside unrelated content.
@@ -336,16 +334,24 @@ class BlockTree {
 
   read(node: Node, from: number, parent: SelectableBlock | null, sequenceMember: boolean): void {
     const type = node.type;
-    if (type.isInGroup('list') ||
-        !sequenceMember &&
+    if (
+      type.isInGroup('list') ||
+      !sequenceMember &&
         (type === schema.nodes.yamlFrontMatter || type === schema.nodes.yamlMapping ||
-        type === schema.nodes.yamlSequence)) {
+          type === schema.nodes.yamlSequence)
+    ) {
       this.children(node, from, parent);
     } else if (isSelectable(node, sequenceMember)) {
       const to = from + node.nodeSize;
       const sequence = childSequenceRange(node, from, to);
       const block: SelectableBlock = {
-        node, from, to, parent, depth: parent ? parent.depth + 1 : 0, children: [], sequence,
+        node,
+        from,
+        to,
+        parent,
+        depth: parent ? parent.depth + 1 : 0,
+        children: [],
+        sequence,
       };
       this.blocks.push(block);
       parent?.children.push(block);
@@ -356,13 +362,14 @@ class BlockTree {
   }
 
   children(node: Node, from: number, parent: SelectableBlock | null): void {
-    node.forEach((child, offset) => this.read(child, from + offset + 1, parent,
-      node.type === schema.nodes.yamlSequence));
+    node.forEach((child, offset) => this.read(child, from + offset + 1, parent, node.type === schema.nodes.yamlSequence));
   }
 
   frontier(range: BlockRange): SelectableBlock[] {
-    return this.blocks.filter(block => block.from >= range.from && block.to <= range.to &&
-      (!block.parent || block.parent.from < range.from || block.parent.to > range.to));
+    return this.blocks.filter(block =>
+      block.from >= range.from && block.to <= range.to &&
+      (!block.parent || block.parent.from < range.from || block.parent.to > range.to)
+    );
   }
 
   common(first: BlockRange, last: BlockRange): BlockRange {
@@ -408,12 +415,13 @@ export function selectedBlocks(doc: Node, range: BlockRange): SelectableBlock[] 
 
 /** Resolve arbitrary text/field positions through the same ownership tree used by handles and
  * brushing. `end` is exclusive, so an endpoint at the next block's start never selects it. */
-export function blockAtPosition(blocks: readonly SelectableBlock[], pos: number,
-  end = false): SelectableBlock | undefined {
+export function blockAtPosition(blocks: readonly SelectableBlock[], pos: number, end = false): SelectableBlock | undefined {
   let found: SelectableBlock | undefined;
   for (const block of blocks) {
-    if ((end ? block.from < pos && pos <= block.to : block.from <= pos && pos < block.to) &&
-      (!found || block.depth > found.depth)) found = block;
+    if (
+      (end ? block.from < pos && pos <= block.to : block.from <= pos && pos < block.to) &&
+      (!found || block.depth > found.depth)
+    ) found = block;
   }
   return found;
 }

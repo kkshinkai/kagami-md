@@ -5,20 +5,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import {
-  BlockSyntax, BlockQuoteSyntax, FootnoteDefinitionSyntax, HTMLTagBlockSyntax, InlineFieldClauseSyntax,
-  LinkTitleSyntax, ListItemSyntax, LiteralBlockSyntax, ParagraphSyntax, StringFieldClauseSyntax,
-  TableCellSyntax, TableSyntax, TextBlockSyntax, isFootnoteLabel, isLinkDestination, isLinkLabel,
-  isLinkTitle, type Bindings, type Parser,
-} from '../syntax/index.js';
 import { Fragment, type Node, type Schema } from 'prosemirror-model';
 import type { Transform } from 'prosemirror-transform';
 import { fieldSource, splitDestinationSpace } from '../parse/field.js';
 import { parseContent, parseNode } from '../parse/parse.js';
-import {
-  children, Correspondence, frontierPieces, sourcePieces, type Relabeled,
-  type SourcePiece
-} from '../parse/tree.js';
+import { children, Correspondence, frontierPieces, type Relabeled, type SourcePiece, sourcePieces } from '../parse/tree.js';
+import { type Bindings, BlockQuoteSyntax, BlockSyntax, FootnoteDefinitionSyntax, HTMLTagBlockSyntax, InlineFieldClauseSyntax, isFootnoteLabel, isLinkDestination, isLinkLabel, isLinkTitle, LinkTitleSyntax, ListItemSyntax, LiteralBlockSyntax, ParagraphSyntax, type Parser, StringFieldClauseSyntax, TableCellSyntax, TableSyntax, TextBlockSyntax } from '../syntax/index.js';
 import { indentation, quoteMarker } from '../unparse/frames.js';
 import { setAttributes } from './frames.js';
 import type { Shape } from './transform.js';
@@ -55,12 +47,13 @@ interface TitleField extends AuthoredField {
 
 /** The structural shapes read from source and their coordinate conversion. */
 export class ReadingShapes {
-  constructor(readonly shapes: Shape[], private readonly fields: readonly Field[],
-    private readonly origins: readonly Origin[]) {}
+  constructor(readonly shapes: Shape[], private readonly fields: readonly Field[], private readonly origins: readonly Origin[]) {}
 
   input(position: number): number {
-    const origin = this.origins.find(range => position >= range.origin &&
-      position <= range.origin + range.end - range.start);
+    const origin = this.origins.find(range =>
+      position >= range.origin &&
+      position <= range.origin + range.end - range.start
+    );
     if (origin) return origin.start + position - origin.origin;
     return position < (this.origins[0]?.origin ?? 0) ? 0 : this.origins.at(-1)?.end ?? 0;
   }
@@ -85,16 +78,13 @@ export class ReadingShapes {
 }
 
 /** Keep valid definition fields in their frame; only invalid fields need a block reading. */
-export function definitionReading(tr: Transform, position: number, parser: Parser,
-  bindings: Bindings, retainTrailingSpace = false): Reading | null {
+export function definitionReading(tr: Transform, position: number, parser: Parser, bindings: Bindings, retainTrailingSpace = false): Reading | null {
   const node = tr.doc.nodeAt(position)!;
   const label = fieldSource(node.child(0));
   if (node.type === node.type.schema.nodes.footnoteDefinition) {
     if (isFootnoteLabel(label)) return null;
     const paragraph = node.child(1).type === node.type.schema.nodes.paragraph ? node.child(1) : null;
-    const reading = readDefinitionLine(node, { text: '^' + label, origin: position + 1 },
-      { text: paragraph ? fieldSource(paragraph) : '', origin: position + node.child(0).nodeSize + 2 }, null, parser,
-      bindings);
+    const reading = readDefinitionLine(node, { text: '^' + label, origin: position + 1 }, { text: paragraph ? fieldSource(paragraph) : '', origin: position + node.child(0).nodeSize + 2 }, null, parser, bindings);
     // The caret is framing, not a character from the editor's label.
     reading.origins[0]!.start++;
     reading.origins[0]!.origin++;
@@ -109,26 +99,32 @@ export function definitionReading(tr: Transform, position: number, parser: Parse
   const titleText = title ? fieldSource(title) : null;
   const delimiter = titleText === null ? undefined : [preferred, ...alternatives.filter(value => value !== preferred)]
     .find(value => isLinkTitle(titleText, value));
-  if (isLinkLabel(label) && isLinkDestination(checkedDestination, node.child(1).attrs.spelling?.inAngleBrackets) &&
-      (!title || delimiter)) {
+  if (
+    isLinkLabel(label) && isLinkDestination(checkedDestination, node.child(1).attrs.spelling?.inAngleBrackets) &&
+    (!title || delimiter)
+  ) {
     if (title && delimiter !== preferred)
-      setAttributes(tr, position + node.child(0).nodeSize + node.child(1).nodeSize + 1,
-        { spelling: { ...title.attrs.spelling, delimiter } });
+      setAttributes(tr, position + node.child(0).nodeSize + node.child(1).nodeSize + 1, { spelling: { ...title.attrs.spelling, delimiter } });
     return null;
   }
   const destinationOrigin = position + node.child(0).nodeSize + 2;
-  return readDefinitionLine(node, { text: label, origin: position + 2 },
+  return readDefinitionLine(
+    node,
+    { text: label, origin: position + 2 },
     { text: destination, origin: destinationOrigin },
     titleText === null
       ? null : {
-        text: titleText, origin: destinationOrigin + node.child(1).nodeSize,
-        delimiter: delimiter ?? preferred
-      }, parser, bindings);
+        text: titleText,
+        origin: destinationOrigin + node.child(1).nodeSize,
+        delimiter: delimiter ?? preferred,
+      },
+    parser,
+    bindings,
+  );
 }
 
 /** Assemble authored fields with their recorded framing (B3e item 1, B3i item 1). */
-function readDefinitionLine(node: Node, label: AuthoredField, destination: AuthoredField, title: TitleField | null,
-  parser: Parser, bindings: Bindings): Reading {
+function readDefinitionLine(node: Node, label: AuthoredField, destination: AuthoredField, title: TitleField | null, parser: Parser, bindings: Bindings): Reading {
   const field = node.child(1);
   const angle = field.type === node.type.schema.nodes.linkDestination && field.attrs.spelling?.inAngleBrackets;
   let text = '[' + label.text + ']:' + (node.attrs.spelling?.whitespaceAfterLabel ?? ' ') + (angle ? '<' : '');
@@ -146,8 +142,7 @@ function readDefinitionLine(node: Node, label: AuthoredField, destination: Autho
 }
 
 /** Read a declaration field with its quote's framing and its existing editor origin. */
-export function quoteReading(node: Node, field: string, origin: number, parser: Parser,
-  bindings: Bindings): Reading {
+export function quoteReading(node: Node, field: string, origin: number, parser: Parser, bindings: Bindings): Reading {
   const margin = indentation(node);
   const marker = margin + quoteMarker(node.attrs.spelling?.whitespaceAfterMarker ?? ' ', margin.length);
   const origins: Origin[] = [];
@@ -183,8 +178,7 @@ export function definitionShapes(reading: Reading, schema: Schema, authored: Map
   const opening = text.slice(0, first.start);
   const terminal = text.slice(last.end);
   const content = inputContent(opening, schema).append(parsed).append(inputContent(terminal, schema));
-  const pieces: SourcePiece[] = [{ start: 0, end: first.start, length: opening.length }, ...read,
-    { start: last.end, end: text.length, length: terminal.length }];
+  const pieces: SourcePiece[] = [{ start: 0, end: first.start, length: opening.length }, ...read, { start: last.end, end: text.length, length: terminal.length }];
   const node = parseNode(paragraph, content, schema);
   const correspondence = new Correspondence(paragraph);
   const converted = new ReadContext(text, schema, origins, authored).text(node, correspondence, paragraph, pieces, 0);
@@ -202,15 +196,13 @@ function inputContent(text: string, schema: Schema): Fragment {
 }
 
 /** Build shapes and source correspondence in one traversal of the reader's blocks. */
-export function readingShapes(readings: readonly BlockSyntax[], text: string, schema: Schema,
-                              origins: readonly Origin[], authored: Map<Shape, Node>): ReadingShapes {
+export function readingShapes(readings: readonly BlockSyntax[], text: string, schema: Schema, origins: readonly Origin[], authored: Map<Shape, Node>): ReadingShapes {
   return new ReadContext(text, schema, origins, authored).readAll(readings);
 }
 
 /** Shared source and authored nodes for one structural reading. */
 class ReadContext {
-  constructor(readonly source: string, readonly schema: Schema, readonly origins: readonly Origin[],
-    readonly authored: Map<Shape, Node>) {}
+  constructor(readonly source: string, readonly schema: Schema, readonly origins: readonly Origin[], readonly authored: Map<Shape, Node>) {}
 
   readAll(readings: readonly BlockSyntax[]): ReadingShapes {
     const shapes: Shape[] = [];
@@ -228,8 +220,10 @@ class ReadContext {
   read(syntax: Relabeled, at: number, header: boolean): ReadNode {
     const { source, schema } = this;
     const reading = new Correspondence(syntax);
-    if (syntax instanceof TextBlockSyntax || syntax instanceof InlineFieldClauseSyntax ||
-        syntax instanceof StringFieldClauseSyntax) {
+    if (
+      syntax instanceof TextBlockSyntax || syntax instanceof InlineFieldClauseSyntax ||
+      syntax instanceof StringFieldClauseSyntax
+    ) {
       const frontier = syntax.frontier;
       const content = parseContent(frontier, source, schema);
       const pieces = frontierPieces(frontier, syntax.contentStart);
@@ -243,14 +237,14 @@ class ReadContext {
     }
     if (syntax instanceof HTMLTagBlockSyntax) {
       const frontier = syntax.tag.frontier;
-      const text = frontier.map(piece => piece.nodes.at(-1)?.type === 'lineEnding'
-        ? '\n' : source.slice(piece.start, piece.end)).join('');
-      return this.text(parseNode(syntax, this.literal(text), schema), reading, syntax,
-        frontierPieces(frontier, syntax.tag.start), at);
+      const text = frontier.map(piece =>
+        piece.nodes.at(-1)?.type === 'lineEnding'
+          ? '\n' : source.slice(piece.start, piece.end)
+      ).join('');
+      return this.text(parseNode(syntax, this.literal(text), schema), reading, syntax, frontierPieces(frontier, syntax.tag.start), at);
     }
     if (syntax instanceof LiteralBlockSyntax)
-      return this.text(parseNode(syntax, this.literal(syntax.content), schema), reading, syntax, sourcePieces(syntax)!,
-        at);
+      return this.text(parseNode(syntax, this.literal(syntax.content), schema), reading, syntax, sourcePieces(syntax)!, at);
     const nodes: Node[] = [];
     const shapes: Shape[] = [];
     const fields: Field[] = [];
@@ -265,12 +259,13 @@ class ReadContext {
       offset += result.node.nodeSize;
       index++;
     }
-    if ((syntax instanceof BlockQuoteSyntax || syntax instanceof ListItemSyntax ||
-        syntax instanceof FootnoteDefinitionSyntax) && !syntax.children.length) {
+    if (
+      (syntax instanceof BlockQuoteSyntax || syntax instanceof ListItemSyntax ||
+        syntax instanceof FootnoteDefinitionSyntax) && !syntax.children.length
+    ) {
       const point = syntax instanceof FootnoteDefinitionSyntax ? syntax.label.end : syntax.contentStart;
       const node = schema.nodes.paragraph.createChecked();
-      const result = this.text(node, new Correspondence(syntax, point), undefined,
-        [{ start: point, end: point, length: 0 }], offset);
+      const result = this.text(node, new Correspondence(syntax, point), undefined, [{ start: point, end: point, length: 0 }], offset);
       nodes.push(node);
       shapes.push(result.shape);
       fields.push(...result.fields);
@@ -283,12 +278,11 @@ class ReadContext {
     return text ? Fragment.from(this.schema.text(text)) : Fragment.empty;
   }
 
-  text(node: Node, reading: Correspondence, read: Relabeled | undefined, pieces: readonly SourcePiece[],
-    at: number): ReadNode {
+  text(node: Node, reading: Correspondence, read: Relabeled | undefined, pieces: readonly SourcePiece[], at: number): ReadNode {
     const { spelling: _spelling, ...meaning } = node.attrs;
     const syntax = reading.syntax;
     const references = syntax instanceof TextBlockSyntax || syntax instanceof InlineFieldClauseSyntax ||
-      syntax instanceof StringFieldClauseSyntax ? syntax.references : undefined;
+        syntax instanceof StringFieldClauseSyntax ? syntax.references : undefined;
     const shape: Shape = { kind: 'text', type: node.type, meaning, read, references, text: this.pieces(node, pieces) };
     this.authored.set(shape, node);
     return { shape, node, fields: [{ reading, node, at, pieces }] };
@@ -317,11 +311,12 @@ class ReadContext {
           if (cursor < start)
             result.push({
               kind: 'text',
-              text: value.slice(offset + cursor - piece.start, offset + start - piece.start)
+              text: value.slice(offset + cursor - piece.start, offset + start - piece.start),
             });
           result.push({
-            kind: 'range', from: origin.origin + start - origin.start,
-            to: origin.origin + end - origin.start
+            kind: 'range',
+            from: origin.origin + start - origin.start,
+            to: origin.origin + end - origin.start,
           });
           cursor = end;
         }

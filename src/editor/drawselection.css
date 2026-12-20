@@ -37,9 +37,7 @@
 
 /* Hide only the native background while measured bands are present; retain the range and caret. */
 .markdown-editor > .ProseMirror.md-drawn-text-selection::selection,
-.markdown-editor > .ProseMirror.md-drawn-text-selection ::selection {
-  background: transparent;
-}
+.markdown-editor > .ProseMirror.md-drawn-text-selection ::selection { background: transparent; }
 
 .markdown-editor .md-block-selection-box {
   position: absolute;
@@ -49,16 +47,8 @@
   pointer-events: none;
 }
 /* The structural overlay owns node highlighting once a measured target is painted. */
-.markdown-editor .md-drawn-node-selection .ProseMirror-selectednode {
-  outline: none;
-}
-.markdown-editor .md-drawn-node-selection li.ProseMirror-selectednode::after {
-  display: none;
-}
-.markdown-editor [data-block-selection='true'] {
-  caret-color: transparent;
-}
+.markdown-editor .md-drawn-node-selection .ProseMirror-selectednode { outline: none; }
+.markdown-editor .md-drawn-node-selection li.ProseMirror-selectednode::after { display: none; }
+.markdown-editor [data-block-selection='true'] { caret-color: transparent; }
 .markdown-editor [data-block-selection='true']::selection,
-.markdown-editor [data-block-selection='true'] ::selection {
-  background: transparent;
-}
+.markdown-editor [data-block-selection='true'] ::selection { background: transparent; }

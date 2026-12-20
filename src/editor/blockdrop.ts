@@ -5,27 +5,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Fragment, Slice, type Node, type NodeType } from 'prosemirror-model';
-import { isolateHistory } from '../state/history.js';
+import { Fragment, type Node, type NodeType, Slice } from 'prosemirror-model';
 import { type EditorState, type Transaction } from 'prosemirror-state';
-import { insert, split, replace, remove, carrier } from '../transform/transform.js';
-import { unparseSlice, type unparse } from '../unparse/unparse.js';
-import { adaptToYAMLTarget, isYAMLTransferNode, yamlEntriesToCodeBlock } from '../unparse/yamltransfer.js';
 import { Source } from '../source/index.js';
+import { isolateHistory } from '../state/history.js';
 import { getParser } from '../state/parser.js';
+import { type BlockRange, BlockSelection, blockStorageRange, commonBlockRange, isBlockRange, rootBlockSequences, type SelectableBlock, selectableBlocks, selectedBlocks } from '../state/selection.js';
 import type { Parser } from '../syntax/index.js';
+import { carrier, insert, remove, replace, split } from '../transform/transform.js';
 import { schema } from '../types/schema.js';
-import {
-  BlockSelection,
-  isBlockRange,
-  selectableBlocks,
-  selectedBlocks,
-  rootBlockSequences,
-  commonBlockRange,
-  blockStorageRange,
-  type BlockRange,
-  type SelectableBlock,
-} from '../state/selection.js';
+import { type unparse, unparseSlice } from '../unparse/unparse.js';
+import { adaptToYAMLTarget, isYAMLTransferNode, yamlEntriesToCodeBlock } from '../unparse/yamltransfer.js';
 
 /** Candidate drop slot resolved against a document's selectable block tree. */
 export interface DropIntent {
@@ -165,9 +155,7 @@ class DropTargets {
     this.blocks = selectableBlocks(doc);
     this.hasYAMLPayload = this.payload.some(block => isYAMLTransferNode(block.node));
     const { codeBlock, listItem, yamlPair, yamlScalar } = doc.type.schema.nodes;
-    const siblingTypes = this.payload.map(block =>
-      block.node.type === listItem ? doc.resolve(block.from).parent.type : block.node.type,
-    );
+    const siblingTypes = this.payload.map(block => block.node.type === listItem ? doc.resolve(block.from).parent.type : block.node.type);
     const allListItems = this.payload.length > 0 && this.payload.every(block => block.node.type === listItem);
     this.directItemProbe = allListItems ? fillAllTypes(this.payload.map(block => block.node.type)) : null;
     this.siblingProbe = fillAllTypes(siblingTypes);
@@ -282,7 +270,7 @@ function splitPartialListEdges(
   tr: Transaction,
   range: BlockRange,
   target: number,
-): { readonly range: BlockRange; readonly target: number } {
+): { readonly range: BlockRange; readonly target: number; } {
   let { from, to } = range;
   const finish = tr.doc.resolve(to);
   if (finish.parent.type.isInGroup('list') && finish.index() < finish.parent.childCount) {
@@ -308,7 +296,7 @@ function preserveTaskItemCarriers(
   range: BlockRange,
   target: number,
   firstInserted: Node | null,
-): { readonly range: BlockRange; readonly target: number } {
+): { readonly range: BlockRange; readonly target: number; } {
   let { from, to } = range;
   const destination = tr.doc.resolve(target);
   if (

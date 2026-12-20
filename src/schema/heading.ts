@@ -6,7 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { keymap } from 'prosemirror-keymap';
-import { TextSelection, type Command, type Plugin } from 'prosemirror-state';
+import { type Command, type Plugin, TextSelection } from 'prosemirror-state';
 import { PluginDesc } from '../editor/plugin.js';
 import { convert } from '../transform/transform.js';
 
@@ -18,8 +18,12 @@ export function heading(): PluginDesc[] {
 /** The six ATX heading levels have the same numbered shortcuts. */
 export function headingKeymap(): Plugin {
   return keymap({
-    'Mod-1': setHeadingLevel(1), 'Mod-2': setHeadingLevel(2), 'Mod-3': setHeadingLevel(3),
-    'Mod-4': setHeadingLevel(4), 'Mod-5': setHeadingLevel(5), 'Mod-6': setHeadingLevel(6),
+    'Mod-1': setHeadingLevel(1),
+    'Mod-2': setHeadingLevel(2),
+    'Mod-3': setHeadingLevel(3),
+    'Mod-4': setHeadingLevel(4),
+    'Mod-5': setHeadingLevel(5),
+    'Mod-6': setHeadingLevel(6),
   });
 }
 

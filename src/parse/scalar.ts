@@ -5,7 +5,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { YAMLFrontMatterSyntax, YAMLScalarSyntax, Parser } from '../syntax/index.js';
+import { Parser, YAMLFrontMatterSyntax, YAMLScalarSyntax } from '../syntax/index.js';
 import type { SourcePiece } from './tree.js';
 
 const yamlParser = new Parser({ target: 'editor' });
@@ -250,7 +250,7 @@ function foldedBlockScalarPieces(scalar: YAMLScalarSyntax, text: string): Source
 function blockScalarLines(
   scalar: YAMLScalarSyntax,
   text: string,
-): { readonly contentStart: number; readonly lines: BlockLine[] } {
+): { readonly contentStart: number; readonly lines: BlockLine[]; } {
   const newline = text.indexOf('\n', scalar.start);
   if (newline < 0 || newline >= scalar.end) {
     return { contentStart: scalar.end, lines: [] };
