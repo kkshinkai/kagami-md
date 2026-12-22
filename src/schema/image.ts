@@ -165,6 +165,8 @@ function draw(node: Node, position: number, previous: DecorationSet, attach: (vi
       key: id,
       side: 1,
       ignoreSelection: false,
+      // Leave the browser free to start an image drag. Click and dragstart have their own handlers.
+      stopEvent: event => event.type === 'mousedown',
       occurrence,
       destroy: dom => {
         const widget = (dom as WidgetDOM).imageWidget;

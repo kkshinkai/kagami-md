@@ -18,7 +18,6 @@ export function selection(): Plugin {
   return new Plugin({
     ...normalization(sourceEditingSelection),
     props: {
-      // PM deliberately defers DOM selection synchronization during a native text drag.
       // Once a structured selection takes over, its decorations alone describe the selected
       // content. Publish that ownership synchronously, independently of the delayed DOM range.
       attributes: (state): Record<string, string> => normalizationKey.getState(state)?.modelOwned ? { 'data-pointer-selection': 'model' } : {},
@@ -256,17 +255,14 @@ class PointerSelection {
     if (view.isDestroyed || this.session !== session) return;
     const cancelled = event.type === 'pointercancel';
     const nativeOwner = event.type === 'mouseup' ? session.nativeMouseSelection : !cancelled;
-    // Taking over the native gesture owns its final model endpoints as well as DOM
-    // selection placement. Release presentation, but do not reinterpret that command's
-    // TextSelection by expanding token boundaries after the handler has finished. The
-    // view read the gesture's final selection at its own mouseup, before this one.
-    const nativeRelease = !cancelled && nativeOwner && !event.defaultPrevented &&
-      !normalizationKey.getState(view.state)?.modelOwned;
-    this.release(nativeRelease);
+    const pointer = normalizationKey.getState(view.state);
+    const textRelease = !cancelled && !pointer?.modelOwned &&
+      (pointer?.pointerSelection || nativeOwner && !event.defaultPrevented);
+    this.release(textRelease);
     // Selection activity during a press can still end in a caret: clicking inside an
     // existing range with slight movement collapses it on release. The final native
     // endpoint determines repaint eligibility, independently of that earlier activity.
-    if (nativeRelease && event.type === 'mouseup') this.repaintCaret();
+    if (textRelease && event.type === 'mouseup') this.repaintCaret();
   }
 
   repaintCaret(): void {

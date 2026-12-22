@@ -16,6 +16,7 @@ interface NormalizationState {
   readonly gestureSelection: Selection | null;
   readonly presentationId: number;
   readonly modelOwned: boolean;
+  readonly pointerSelection: boolean;
 }
 
 /** A change to gesture ownership, or a request to interpret its released endpoints. */
@@ -35,7 +36,7 @@ export function normalization(editing: (state: EditorState) => TextSelection | n
   return {
     key: normalizationKey,
     state: {
-      init: () => ({ isPointerActive: false, isPointerSelecting: false, gestureSelection: null, presentationId: 0, modelOwned: false }),
+      init: () => ({ isPointerActive: false, isPointerSelecting: false, gestureSelection: null, presentationId: 0, modelOwned: false, pointerSelection: false }),
       apply: (tr, value, before) => mapGesture(tr, value, before, editing),
     },
   };
@@ -45,6 +46,9 @@ export function normalization(editing: (state: EditorState) => TextSelection | n
 function mapGesture(tr: Transaction, value: NormalizationState, before: EditorState, editing: (state: EditorState) => TextSelection | null): NormalizationState {
   const change = tr.getMeta(normalizationKey) as NormalizationChange | undefined;
   const active = change?.isPointerActive ?? value.isPointerActive;
+  // PM now prevents the browser default even for ordinary text drags. Its pointer
+  // transaction identifies those selections until another handler supplies its own.
+  const pointerSelection = active && (tr.selectionSet ? tr.getMeta('pointer') === true : change?.presentationId === undefined && value.pointerSelection);
   // A gesture can start as native text selection and be claimed later (for example,
   // tableEditing installs CellSelection only when the pointer leaves its starting cell).
   // That claim lasts through release, even after the owner's own dragging flag clears.
@@ -57,7 +61,7 @@ function mapGesture(tr: Transaction, value: NormalizationState, before: EditorSt
       change.presentationId === undefined
   ) {
     const origin = value.isPointerActive || value.isPointerSelecting ? value.gestureSelection : null;
-    return { ...value, modelOwned, gestureSelection: origin?.map(tr.doc, tr.mapping) ?? null };
+    return { ...value, modelOwned, pointerSelection, gestureSelection: origin?.map(tr.doc, tr.mapping) ?? null };
   }
   const begins = !value.isPointerActive && !value.isPointerSelecting &&
     (change.isPointerActive || change.isPointerSelecting);
@@ -70,6 +74,7 @@ function mapGesture(tr: Transaction, value: NormalizationState, before: EditorSt
     gestureSelection: origin?.map(tr.doc, tr.mapping) ?? null,
     presentationId: change.presentationId ?? value.presentationId,
     modelOwned,
+    pointerSelection,
   };
 }
 

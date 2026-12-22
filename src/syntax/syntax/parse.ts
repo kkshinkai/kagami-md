@@ -273,13 +273,14 @@ export class Parser {
         const events = blockEvents(text, blockOptions);
         if (ordinaryParagraph(events, options.phrasing)) {
           const inlineOptions = this.phrasingOptions(options);
+          const paragraph = options.phrasing === 'paragraph';
           const fragment = createCompiler(
             inlineOptions,
             undefined,
-            options.phrasing === 'paragraph'
+            paragraph
           )(parseEvents(text, inlineOptions), text);
           const { children, references } = fragment;
-          return { kind: 'inline', identifier: null, references, frontier: linearize(children), children };
+          return { kind: 'inline', identifier: null, references, frontier: linearize(children, paragraph), children };
         }
 
         if (options.phrasing === 'paragraph' && !options.settle) {
@@ -289,7 +290,7 @@ export class Parser {
             const { children, references } = fromMarkdown(text.slice(0, pending.start), inlineOptions);
             references.add(new ReferenceQuestions(events).labels());
             children.push(pending);
-            return { kind: 'pending', references, pending, frontier: linearize(children), children };
+            return { kind: 'pending', references, pending, frontier: linearize(children, true), children };
           }
         }
 

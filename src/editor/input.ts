@@ -88,12 +88,17 @@ export function compositionInput(editor?: KagamiMD): Plugin<CompositionState> {
     key: compositionKey,
     state: compositionField,
     props: {
-      handleKeyDown(view, event) {
-        return event.key === 'Enter' && compositionState(view.state)?.isComposing === true;
-      },
+      // Native confirmation must reach the IME. PM also dispatches Enter directly
+      // from DOM changes, where the same guard consumes the command.
+      handleDOMEvents: { keydown: compositionEnter },
+      handleKeyDown: compositionEnter,
     },
     view: view => new CompositionView(view, editor),
   });
+}
+
+function compositionEnter(view: EditorView, event: KeyboardEvent): boolean {
+  return event.key === 'Enter' && compositionState(view.state)?.isComposing === true;
 }
 
 /** Focus changes request settlement after the browser has completed its event. */

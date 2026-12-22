@@ -252,7 +252,9 @@ class ParseContext {
         content.push(this.schema.nodes.lineEnding.createChecked(null, null, marks));
         offset++;
       } else if (piece.end > piece.start) {
-        const value = this.text.slice(piece.start, piece.end);
+        // Source slices bypass the tokenizer's NUL replacement. Keep its reading when
+        // these characters move between a paragraph and a literal block.
+        const value = this.text.slice(piece.start, piece.end).replaceAll('\0', '\uFFFD');
         content.push(this.schema.text(value, marks));
         offset += value.length;
       }

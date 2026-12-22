@@ -1,105 +1,47 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788c2cb16d3 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -2979,7 +2979,9 @@ function initInput(view) {
-   var _loop2 = function _loop2() {
-     var handler = handlers[event];
-     view.dom.addEventListener(event, view.input.eventHandlers[event] = function (event) {
--      if (eventBelongsToView(view, event) && !runCustomHandler(view, event) && (view.editable || !(event.type in editHandlers))) handler(view, event);
-+      if (!eventBelongsToView(view, event)) return;
-+      if (readsSelection(view, event)) view.domObserver.flush();
-+      if (!runCustomHandler(view, event) && (view.editable || !(event.type in editHandlers))) handler(view, event);
+@@ -3164,6 +3164,7 @@
+       var type = event.type;
+       if (safari && (type == "keydown" || type == "keypress") && event.key == "Enter" && view.input.compositionEndedAt > Date.now() - 200) return;
+       if (view.input.composing && (event.type == "keydown" || event.type == "beforeinput") && event.isComposing === false) leaveComposition(view, true);
++      if (type == "copy" || type == "cut" || type == "paste" || type == "beforeinput" && !view.composing && !event.isComposing) view.domObserver.flush();
+       if (!runCustomHandler(view, event) && (view.editable || !(event.type in editHandlers))) handler(view, event);
      }, passiveHandlers[event] ? {
        passive: true
-     } : undefined);
-@@ -2992,6 +2994,23 @@ function initInput(view) {
-   });
-   ensureListeners(view);
- }
-+// A key, an input, a copy, a cut or a paste acts on the selection, and the browser may have moved
-+// it without its selectionchange event having arrived yet: a key pressed right after native
-+// navigation. Read the DOM selection first, as that event would have.
-+function readsSelection(view, event) {
-+  switch (event.type) {
-+    case "keydown":
-+      return !view.composing && !event.isComposing && event.keyCode != 229;
-+    case "beforeinput":
-+      return !view.composing && !event.isComposing;
-+    case "copy":
-+    case "cut":
-+    case "paste":
-+      return true;
-+    default:
-+      return false;
-+  }
-+}
- function setSelectionOrigin(view, origin) {
-   view.input.lastSelectionOrigin = origin;
-   view.input.lastSelectionTime = Date.now();
-@@ -3188,7 +3207,9 @@ handlers.mousedown = function (view, _event) {
-   var now = Date.now(),
-     type = "singleClick";
-   if (now - view.input.lastClick.time < 500 && isNear(event, view.input.lastClick) && !event[selectNodeModifier] && view.input.lastClick.button == event.button) {
--    if (view.input.lastClick.type == "singleClick") type = "doubleClick";else if (view.input.lastClick.type == "doubleClick") type = "tripleClick";
-+    if (view.input.lastClick.type == "singleClick") type = "doubleClick";else if (view.input.lastClick.type == "doubleClick" || view.input.lastClick.type == "tripleClick") type = "tripleClick";
-+  } else if (event.button == 0 && !event[selectNodeModifier] && event.detail >= 3) {
-+    type = "tripleClick";
-   }
-   view.input.lastClick = {
-     time: now,
-@@ -3206,6 +3227,12 @@ handlers.mousedown = function (view, _event) {
-     event.preventDefault();
-   } else {
-     setSelectionOrigin(view, "pointer");
-+    // The browser selects the word or the paragraph itself. Read what it selected at release.
-+    view.root.addEventListener("mouseup", function () {
-+      return view.domObserver.flush();
-+    }, {
-+      once: true
-+    });
-   }
- };
- var MouseDown = function () {
-@@ -3232,6 +3259,9 @@ var MouseDown = function () {
-       this.view.root.removeEventListener("mouseup", this.up);
-       this.view.root.removeEventListener("mousemove", this.move);
-       if (this.view.input.mouseDown == this) this.view.input.mouseDown = null;
-+      // The selection a press and a drag made is read at their release, not when its
-+      // selectionchange arrives, which can be after the next event.
-+      this.view.domObserver.flush();
+@@ -3482,6 +3483,7 @@
+     this.lastPos = -1;
+     this.anchorRange = null;
+     this.startDoc = view.state.doc;
++    this.startSelection = view.state.selection;
+     this.selectNode = !!event[selectNodeModifier];
+     this.extend = event.shiftKey;
+     this.anchorDoc = this.startDoc;
+@@ -3576,7 +3578,13 @@
+       if (!pos) return;
+       var handled = false;
+       if (!this.didMove) handled = this.maybeRunHandler(pos, event);
+-      if (!handled && this.lastPos < 0) this.select(pos);
++      if (!handled && this.lastPos < 0 && !event.defaultPrevented) {
++        if (this.mightDrag === true) {
++          setSelectionOrigin(this.view, "pointer");
++          this.view.domObserver.flush();
++        }
++        if (this.view.state.selection.eq(this.startSelection)) this.select(pos);
++      }
+       event.preventDefault();
      }
    }, {
-     key: "delaySelUpdate",
-@@ -3682,6 +3712,9 @@ handlers.focus = function (view) {
-     view.domObserver.start();
-     view.focused = true;
-     setTimeout(function () {
-+      // Native navigation can finish before its queued selectionchange event. Read that
-+      // pending selection before deciding whether focus needs a DOM restoration.
-+      if (view.docView && view.hasFocus()) view.domObserver.flush();
-       if (view.docView && view.hasFocus() && !view.domObserver.currentSelection.eq(view.domSelectionRange())) selectionToDOM(view);
-     }, 20);
+@@ -3990,7 +3998,7 @@
+       var startSel = view.domSel.range;
+       setTimeout(function () {
+         var curSel = view.domSel.readRange();
+-        if (curSel && startSel.eq(curSel)) view.domSel.sync();
++        if (curSel && startSel.eq(curSel)) view.domSel.sync();else if (view.docView && view.hasFocus()) view.domObserver.flush();
+       }, 20);
+     }
    }
-@@ -3804,12 +3837,11 @@ var NodeType = function () {
-     }
-   }, {
-     key: "valid",
--    value: function valid(node, span) {
--      var _node$content$findInd = node.content.findIndex(span.from),
--        index = _node$content$findInd.index,
--        offset = _node$content$findInd.offset,
--        child;
--      return offset == span.from && !(child = node.child(index)).isText && offset + child.nodeSize == span.to;
-+    value: function valid(node, span, pos) {
-+      if (pos === void 0) { pos = { index: 0, offset: 0 }; }
-+      while (pos.offset < span.from && pos.index < node.childCount) pos.offset += node.child(pos.index++).nodeSize;
-+      var child = node.maybeChild(pos.index);
-+      return pos.offset == span.from && !!child && !child.isText && pos.offset + child.nodeSize == span.to;
-     }
-   }, {
-     key: "eq",
-@@ -3881,10 +3913,15 @@ var Decoration = function () {
+@@ -4201,10 +4209,12 @@
  var none = [],
    noSpec = {};
  var DecorationSet = function () {
@@ -109,48 +51,94 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
 +    this.maxSpan = 0;
      this.local = local.length ? local : none;
      this.children = children.length ? children : none;
-+    if (base && base.local == local) this.maxSpan = base.maxSpan;
-+    else
-+      for (var i = 0; i < local.length; i++)
-+        this.maxSpan = Math.max(this.maxSpan, local[i].to - local[i].from);
++    if (base && base.local == local) this.maxSpan = base.maxSpan;else for (var i = 0; i < local.length; i++) this.maxSpan = Math.max(this.maxSpan, local[i].to - local[i].from);
    }
-   _createClass(DecorationSet, [{
+   return _createClass(DecorationSet, [{
      key: "find",
-@@ -3896,15 +3933,17 @@ var DecorationSet = function () {
+@@ -4216,113 +4226,114 @@
    }, {
      key: "findInner",
      value: function findInner(start, end, result, offset, predicate) {
 -      for (var i = 0; i < this.local.length; i++) {
 -        var span = this.local[i];
--        if (span.from <= end && span.to >= start && (!predicate || predicate(span.spec))) result.push(span.copy(span.from + offset, span.to + offset));
-+      var _a = this, local = _a.local, children = _a.children;
+-        if (span.from > end) break;
++      var local = this.local,
++        children = this.children;
 +      var from = start - this.maxSpan;
-+      var first = from > 0 ? lowerBound(local.length, function (i) { return local[i].from < from; }) : 0;
++      var first = from > 0 ? lowerBound(local.length, function (i) {
++        return local[i].from < from;
++      }) : 0;
 +      for (var i = first; i < local.length && local[i].from <= end; i++) {
 +        var span = local[i];
-+        if (span.to >= start && (!predicate || predicate(span.spec))) result.push(span.copy(span.from + offset, span.to + offset));
+         if (span.to >= start && (!predicate || predicate(span.spec))) result.push(span.copy(span.from + offset, span.to + offset));
        }
--      for (var _i7 = 0; _i7 < this.children.length; _i7 += 3) {
--        if (this.children[_i7] < end && this.children[_i7 + 1] > start) {
--          var childOff = this.children[_i7] + 1;
--          this.children[_i7 + 2].findInner(start - childOff, end - childOff, result, offset + childOff, predicate);
+-      for (var _i8 = 0; _i8 < this.children.length; _i8 += 3) {
+-        if (this.children[_i8] >= end) break;
+-        if (this.children[_i8 + 1] > start) {
+-          var childOff = this.children[_i8] + 1;
+-          this.children[_i8 + 2].findInner(start - childOff, end - childOff, result, offset + childOff, predicate);
 -        }
-+      var child = start > 0 ? lowerBound(children.length / 3, function (i) { return children[3 * i + 1] <= start; }) : 0;
-+      for (var i = 3 * child; i < children.length && children[i] < end; i += 3) {
-+        var childOff = children[i] + 1;
-+        children[i + 2].findInner(start - childOff, end - childOff, result, offset + childOff, predicate);
++      var child = start > 0 ? lowerBound(children.length / 3, function (i) {
++        return children[3 * i + 1] <= start;
++      }) : 0;
++      for (var _i8 = 3 * child; _i8 < children.length && children[_i8] < end; _i8 += 3) {
++        var childOff = children[_i8] + 1;
++        children[_i8 + 2].findInner(start - childOff, end - childOff, result, offset + childOff, predicate);
        }
      }
    }, {
-@@ -3919,75 +3958,56 @@ var DecorationSet = function () {
+     key: "map",
+     value: function map(mapping, doc, options) {
+-      var _a;
+-      if (this == empty || mapping.maps.length == 0) return this;
+-      var composed = prosemirrorTransform.StepMap.empty;
+-      for (var i = mapping.from; i < mapping.to; i++) composed = composed.compose(mapping.maps[i]);
++      if (this == empty || mapping.from == mapping.to) return this;
++      var ranges = [];
++      var _loop4 = function _loop4() {
++        var step = mapping.maps[i],
++          from = Infinity,
++          to = -1,
++          delta = 0;
++        step.forEach(function (start, end, _newStart, newEnd) {
++          from = Math.min(from, start);
++          to = newEnd;
++          delta = newEnd - end;
++        });
++        if (from <= to) ranges.push({
++          step: step,
++          from: from,
++          to: to,
++          delta: delta
++        });
++      };
++      for (var i = mapping.from; i < mapping.to; i++) {
++        _loop4();
++      }
+       return this.mapInner(doc, 0, 0, {
+         mapping: mapping,
+-        composed: composed,
+-        onRemove: (_a = options === null || options === void 0 ? void 0 : options.onRemove) !== null && _a !== void 0 ? _a : function () {}
++        ranges: ranges,
++        onRemove: options === null || options === void 0 ? void 0 : options.onRemove
+       });
+     }
+   }, {
+     key: "mapInner",
+     value: function mapInner(node, offset, oldOffset, cx) {
        var newLocal;
-       for (var i = 0; i < this.local.length; i++) {
-         var mapped = this.local[i].map(mapping, offset, oldOffset);
--        if (mapped && mapped.type.valid(node, mapped)) (newLocal || (newLocal = [])).push(mapped);else if (options.onRemove) options.onRemove(this.local[i].spec);
-+        if (mapped) (newLocal || (newLocal = [])).push(mapped);else if (options.onRemove) options.onRemove(this.local[i].spec);
+-      if (this.local.length) {
+-        var cur = new FragmentCursor(node.content);
+-        for (var i = 0; i < this.local.length; i++) {
+-          var mapped = this.local[i].map(cx.mapping, offset, oldOffset);
+-          if (mapped && mapped.type.valid(node, mapped, cur)) (newLocal || (newLocal = [])).push(mapped);else if (cx.onRemove) cx.onRemove(this.local[i].spec);
+-        }
++      for (var i = 0; i < this.local.length; i++) {
++        var mapped = this.local[i].map(cx.mapping, offset, oldOffset);
++        if (mapped) (newLocal || (newLocal = [])).push(mapped);else if (cx.onRemove) cx.onRemove(this.local[i].spec);
        }
--      if (this.children.length) return mapChildren(this.children, newLocal || [], mapping, node, offset, oldOffset, options);else return newLocal ? new DecorationSet(newLocal.sort(byPos), none) : empty;
-+      return this.children.length || newLocal ? mapChildren(this.children, newLocal || [], mapping, node, offset, oldOffset, options) : empty;
+-      if (this.children.length) return mapChildren(this.children, newLocal || [], node, offset, oldOffset, cx);else return newLocal ? new DecorationSet(newLocal.sort(byPos), none) : empty;
++      return this.children.length || newLocal ? mapChildren(this.children, newLocal || [], node, offset, oldOffset, cx) : empty;
      }
    }, {
      key: "add",
@@ -162,20 +150,23 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
 -  }, {
 -    key: "addInner",
 -    value: function addInner(doc, decorations, offset) {
--      var _this11 = this;
+-      var _this10 = this;
 -      var children,
 -        childIndex = 0;
 -      doc.forEach(function (childNode, childOffset) {
 -        var baseOffset = childOffset + offset,
 -          found;
 -        if (!(found = takeSpansForNode(decorations, childNode, baseOffset))) return;
--        if (!children) children = _this11.children.slice();
+-        if (!children) children = _this10.children.slice();
 -        while (childIndex < children.length && children[childIndex] < childOffset) childIndex += 3;
 -        if (children[childIndex] == childOffset) children[childIndex + 2] = children[childIndex + 2].addInner(childNode, found, baseOffset + 1);else children.splice(childIndex, 0, childOffset, childOffset + childNode.nodeSize, buildTree(found, childNode, baseOffset + 1, noSpec));
 -        childIndex += 3;
 -      });
--      var local = moveSpans(childIndex ? withoutNulls(decorations) : decorations, -offset);
--      for (var i = 0; i < local.length; i++) if (!local[i].type.valid(doc, local[i])) local.splice(i--, 1);
+-      var local = moveSpans(childIndex ? withoutNulls(decorations) : decorations, -offset).sort(byPos);
+-      if (local.length) {
+-        var cur = new FragmentCursor(doc.content);
+-        for (var i = 0; i < local.length; i++) if (!local[i].type.valid(doc, local[i], cur)) local.splice(i--, 1);
+-      }
 -      return new DecorationSet(local.length ? this.local.concat(local).sort(byPos) : this.local, children || this.children);
 +      return buildTree(decorations.sort(byPos), doc, 0, noSpec, this);
      }
@@ -195,18 +186,21 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
 -        var found = void 0;
 -        var from = children[i] + offset,
 -          to = children[i + 1] + offset;
--        for (var j = 0, span; j < decorations.length; j++) if (span = decorations[j]) {
+-        for (var j = 0, span = void 0; j < decorations.length; j++) if (span = decorations[j]) {
 -          if (span.from > from && span.to < to) {
 -            decorations[j] = null;
 -            (found || (found = [])).push(span);
 +      var children;
 +      if (this.children.length) {
 +        var batch = new SpanCursor(decorations);
-+        var start = decorations[0].from - offset, end = decorations[decorations.length - 1].from - offset;
-+        var i = 0, kept = 0;
++        var start = decorations[0].from - offset,
++          end = decorations[decorations.length - 1].from - offset;
++        var i = 0,
++          kept = 0;
 +        while (i < this.children.length && this.children[i + 1] <= start) i += 3;
 +        for (; i < this.children.length; i += 3) {
-+          var from = this.children[i], to = this.children[i + 1];
++          var from = this.children[i],
++            to = this.children[i + 1];
 +          if (from >= end) break;
 +          var child = this.children[i + 2];
 +          var found = batch.take(from + offset, to + offset);
@@ -233,7 +227,7 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
 -          i -= 3;
 -        }
 -      }
--      if (local.length) for (var _i8 = 0, _span; _i8 < decorations.length; _i8++) if (_span = decorations[_i8]) {
+-      if (local.length) for (var _i9 = 0, _span; _i9 < decorations.length; _i9++) if (_span = decorations[_i9]) {
 -        for (var _j2 = 0; _j2 < local.length; _j2++) if (local[_j2].eq(_span, offset)) {
 -          if (local == this.local) local = this.local.slice();
 -          local.splice(_j2--, 1);
@@ -250,7 +244,16 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
      }
    }, {
      key: "forChild",
-@@ -4048,7 +4068,7 @@ var DecorationSet = function () {
+@@ -4367,7 +4378,7 @@
+       if (this == other) return true;
+       if (!(other instanceof DecorationSet) || this.local.length != other.local.length || this.children.length != other.children.length) return false;
+       for (var i = 0; i < this.local.length; i++) if (!this.local[i].eq(other.local[i])) return false;
+-      for (var _i0 = 0; _i0 < this.children.length; _i0 += 3) if (this.children[_i0] != other.children[_i0] || this.children[_i0 + 1] != other.children[_i0 + 1] || !this.children[_i0 + 2].eq(other.children[_i0 + 2])) return false;
++      for (var _i9 = 0; _i9 < this.children.length; _i9 += 3) if (this.children[_i9] != other.children[_i9] || this.children[_i9 + 1] != other.children[_i9 + 1] || !this.children[_i9 + 2].eq(other.children[_i9 + 2])) return false;
+       return true;
+     }
+   }, {
+@@ -4394,7 +4405,7 @@
    }], [{
      key: "create",
      value: function create(doc, decorations) {
@@ -258,128 +261,154 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
 +      return decorations.length ? buildTree(decorations.sort(byPos), doc, 0, noSpec) : empty;
      }
    }]);
-   return DecorationSet;
-@@ -4132,18 +4152,31 @@ var DecorationGroup = function () {
+ }();
+@@ -4476,29 +4487,40 @@
+     }
    }]);
-   return DecorationGroup;
  }();
 +function lowerBound(length, before) {
-+  var lo = 0, hi = length;
++  var lo = 0,
++    hi = length;
 +  while (lo < hi) {
-+    var mid = lo + ((hi - lo) >>> 1);
-+    if (before(mid)) lo = mid + 1;
-+    else
-+      hi = mid;
++    var mid = lo + (hi - lo >>> 1);
++    if (before(mid)) lo = mid + 1;else hi = mid;
 +  }
 +  return lo;
 +}
- function mapChildren(oldChildren, newLocal, mapping, node, offset, oldOffset, options) {
-   var children = oldChildren.slice();
-+  var ranges = [];
-   var _loop4 = function _loop4(_baseOffset) {
--    var moved = 0;
-+    var moved = 0, first = Infinity, last = -Infinity;
-     mapping.maps[i].forEach(function (oldStart, oldEnd, newStart, newEnd) {
-+      first = Math.min(first, oldStart);
-+      last = newEnd;
-       var dSize = newEnd - newStart - (oldEnd - oldStart);
-       for (var _i14 = 0; _i14 < children.length; _i14 += 3) {
-         var end = children[_i14 + 1];
--        if (end < 0 || oldStart > end + _baseOffset - moved) continue;
-+        if (end < 0 || first >= end + _baseOffset) continue;
-         var start = children[_i14] + _baseOffset - moved;
--        if (oldEnd >= start) {
--          children[_i14 + 1] = oldStart <= start ? -2 : -1;
-+        if (oldEnd > start) {
-+          children[_i14 + 1] = first <= start ? -2 : -1;
-         } else if (oldStart >= _baseOffset && dSize) {
-           children[_i14] += dSize;
-           children[_i14 + 1] += dSize;
-@@ -4151,10 +4184,13 @@ function mapChildren(oldChildren, newLocal, mapping, node, offset, oldOffset, op
-       }
-       moved += dSize;
-     });
--    _baseOffset = mapping.maps[i].map(_baseOffset, -1);
-+    if (first <= last) ranges.push({ from: first, to: last, delta: moved });
-+    var next = mapping.maps[i].mapResult(_baseOffset, -1);
+ function mapChildren(oldChildren, newLocal, node, offset, oldOffset, cx) {
+   var children = oldChildren.slice(),
+-    rs = cx.composed.ranges;
+-  for (var i = 0; i < children.length; i += 3) {
+-    var start = children[i],
+-      end = children[i + 1];
+-    var startPos = start + oldOffset,
+-      endPos = end + oldOffset;
+-    for (var j = 0; j < rs.length;) {
+-      var from = rs[j++],
+-        del = rs[j++],
+-        ins = rs[j++],
+-        to = from + del;
+-      if (from > endPos) break;
+-      if (to >= startPos) {
+-        end = Math.min(end, from <= startPos ? -2 : -1);
+-      } else if (from >= oldOffset && ins != del) {
+-        start += ins - del;
+-        if (end > -1) end += ins - del;
+-      }
+-    }
+-    children[i] = start;
+-    children[i + 1] = end;
++    mapping = cx.mapping,
++    ranges = cx.ranges;
++  var baseOffset = oldOffset;
++  for (var i = 0; i < ranges.length; i++) {
++    var _ranges$i = ranges[i],
++      step = _ranges$i.step,
++      from = _ranges$i.from,
++      to = _ranges$i.to,
++      delta = _ranges$i.delta;
++    for (var _i0 = 0; _i0 < children.length; _i0 += 3) {
++      var end = children[_i0 + 1];
++      if (end < 0 || from >= end + baseOffset) continue;
++      var start = children[_i0] + baseOffset;
++      if (to - delta > start) {
++        children[_i0 + 1] = from <= start ? -2 : -1;
++      } else if (from >= baseOffset && delta) {
++        children[_i0] += delta;
++        children[_i0 + 1] += delta;
++      }
++    }
++    var next = step.mapResult(baseOffset, -1);
 +    if (next.deleted) for (var j = 1; j < children.length; j += 3) children[j] = -2;
-+    _baseOffset = next.pos;
-     baseOffset = _baseOffset;
-   };
--  for (var i = 0, baseOffset = oldOffset; i < mapping.maps.length; i++) {
-+  for (var i = mapping.from, baseOffset = oldOffset; i < mapping.to; i++) {
-     _loop4(baseOffset);
++    baseOffset = next.pos;
    }
    var mustRebuild = false;
-@@ -4164,20 +4200,20 @@ function mapChildren(oldChildren, newLocal, mapping, node, offset, oldOffset, op
-       children[_i11 + 1] = -1;
+   for (var _i1 = 0; _i1 < children.length; _i1 += 3) if (children[_i1 + 1] < 0) {
+@@ -4507,20 +4529,20 @@
+       children[_i1 + 1] = -1;
        continue;
      }
--    var from = mapping.map(oldChildren[_i11] + oldOffset),
--      fromLocal = from - offset;
+-    var _from2 = cx.mapping.map(oldChildren[_i1] + oldOffset),
+-      fromLocal = _from2 - offset;
 -    if (fromLocal < 0 || fromLocal >= node.content.size) {
-+    var start = mapping.mapResult(oldChildren[_i11] + oldOffset),
-+      fromLocal = start.pos - offset;
-+    if (start.deleted || fromLocal < 0 || fromLocal >= node.content.size) {
++    var _start5 = mapping.mapResult(oldChildren[_i1] + oldOffset),
++      fromLocal = _start5.pos - offset;
++    if (_start5.deleted || fromLocal < 0 || fromLocal >= node.content.size) {
        mustRebuild = true;
        continue;
      }
--    var to = mapping.map(oldChildren[_i11 + 1] + oldOffset, -1),
--      toLocal = to - offset;
-+    var end = mapping.mapResult(oldChildren[_i11 + 1] + oldOffset, -1),
-+      toLocal = end.pos - offset;
-     var _node$content$findInd2 = node.content.findIndex(fromLocal),
-       index = _node$content$findInd2.index,
-       childOffset = _node$content$findInd2.offset;
+-    var _to2 = cx.mapping.map(oldChildren[_i1 + 1] + oldOffset, -1),
+-      toLocal = _to2 - offset;
++    var _end4 = mapping.mapResult(oldChildren[_i1 + 1] + oldOffset, -1),
++      toLocal = _end4.pos - offset;
+     var _node$content$findInd = node.content.findIndex(fromLocal),
+       index = _node$content$findInd.index,
+       childOffset = _node$content$findInd.offset;
      var childNode = node.maybeChild(index);
 -    if (childNode && childOffset == fromLocal && childOffset + childNode.nodeSize == toLocal) {
--      var mapped = children[_i11 + 2].mapInner(mapping, childNode, from + 1, oldChildren[_i11] + oldOffset + 1, options);
-+    if (!end.deleted && childNode && childOffset == fromLocal && childOffset + childNode.nodeSize == toLocal) {
-+      var mapped = children[_i11 + 2].mapInner(mapping, childNode, start.pos + 1, oldChildren[_i11] + oldOffset + 1, options);
+-      var mapped = children[_i1 + 2].mapInner(childNode, _from2 + 1, oldChildren[_i1] + oldOffset + 1, cx);
++    if (!_end4.deleted && childNode && childOffset == fromLocal && childOffset + childNode.nodeSize == toLocal) {
++      var mapped = children[_i1 + 2].mapInner(childNode, _start5.pos + 1, oldChildren[_i1] + oldOffset + 1, cx);
        if (mapped != empty) {
-         children[_i11] = fromLocal;
-         children[_i11 + 1] = toLocal;
-@@ -4190,21 +4226,24 @@ function mapChildren(oldChildren, newLocal, mapping, node, offset, oldOffset, op
+         children[_i1] = fromLocal;
+         children[_i1 + 1] = toLocal;
+@@ -4533,21 +4555,37 @@
        mustRebuild = true;
      }
    }
 -  if (mustRebuild) {
--    var decorations = mapAndGatherRemainingDecorations(children, oldChildren, newLocal, mapping, offset, oldOffset, options);
--    var built = buildTree(decorations, node, 0, options);
+-    var decorations = mapAndGatherRemainingDecorations(children, oldChildren, newLocal, offset, oldOffset, cx);
+-    var built = buildTree(decorations, node, 0, cx);
 -    newLocal = built.local;
--    for (var _i12 = 0; _i12 < children.length; _i12 += 3) if (children[_i12 + 1] < 0) {
--      children.splice(_i12, 3);
--      _i12 -= 3;
+-    for (var _i10 = 0; _i10 < children.length; _i10 += 3) if (children[_i10 + 1] < 0) {
+-      children.splice(_i10, 3);
+-      _i10 -= 3;
 -    }
--    for (var _i13 = 0, j = 0; _i13 < built.children.length; _i13 += 3) {
--      var _from2 = built.children[_i13];
--      while (j < children.length && children[j] < _from2) j += 3;
--      children.splice(j, 0, built.children[_i13], built.children[_i13 + 1], built.children[_i13 + 2]);
-+  var pending = [], kept = 0;
-+  outer: for (var k = 0; k < newLocal.length; k++) {
-+    var span = newLocal[k], base = offset;
-+    for (var r = ranges.length - 1; r >= 0; r--) {
-+      var range = ranges[r];
-+      if (span.to + base < range.from) continue;
-+      if (span.from + base <= range.to) {
-+        pending.push(span);
-+        continue outer;
+-    for (var _i11 = 0, _j3 = 0; _i11 < built.children.length; _i11 += 3) {
+-      var _from3 = built.children[_i11];
+-      while (_j3 < children.length && children[_j3] < _from3) _j3 += 3;
+-      children.splice(_j3, 0, built.children[_i11], built.children[_i11 + 1], built.children[_i11 + 2]);
++  var pending = [],
++    kept = 0;
++  var _iterator3 = _createForOfIteratorHelper(newLocal),
++    _step3;
++  try {
++    outer: for (_iterator3.s(); !(_step3 = _iterator3.n()).done;) {
++      var span = _step3.value;
++      var _base = offset;
++      for (var _i10 = ranges.length - 1; _i10 >= 0; _i10--) {
++        var _ranges$_i = ranges[_i10],
++          _from2 = _ranges$_i.from,
++          _to2 = _ranges$_i.to,
++          _delta = _ranges$_i.delta;
++        if (span.to + _base < _from2) continue;
++        if (span.from + _base <= _to2) {
++          pending.push(span);
++          continue outer;
++        }
++        _base -= _delta;
 +      }
-+      base -= range.delta;
++      newLocal[kept++] = span;
      }
-+    newLocal[kept++] = span;
++  } catch (err) {
++    _iterator3.e(err);
++  } finally {
++    _iterator3.f();
    }
 -  return new DecorationSet(newLocal.sort(byPos), children);
 +  newLocal.length = kept;
-+  if (mustRebuild) mapAndGatherRemainingDecorations(children, oldChildren, pending, mapping, offset, oldOffset, options);
-+  var result = newLocal.length || children.length ? new DecorationSet(newLocal.sort(byPos), children) : empty;
-+  return pending.length ? buildTree(pending.sort(byPos), node, 0, options, result) : result;
++  if (mustRebuild) mapAndGatherRemainingDecorations(children, oldChildren, pending, offset, oldOffset, cx);
++  var base = newLocal.length || children.length ? new DecorationSet(newLocal.sort(byPos), children) : empty;
++  return pending.length ? buildTree(pending.sort(byPos), node, 0, cx, base) : base;
  }
  function moveSpans(spans, offset) {
    if (!offset || !spans.length) return spans;
-@@ -4223,46 +4262,127 @@ function mapAndGatherRemainingDecorations(children, oldChildren, decorations, ma
+@@ -4564,51 +4602,137 @@
+       var mapped = set.local[i].map(cx.mapping, offset, oldOffset);
+       if (mapped) decorations.push(mapped);else if (cx.onRemove) cx.onRemove(set.local[i].spec);
      }
-     for (var _i15 = 0; _i15 < set.children.length; _i15 += 3) gather(set.children[_i15 + 2], set.children[_i15] + oldOffset + 1);
+-    for (var _i12 = 0; _i12 < set.children.length; _i12 += 3) gather(set.children[_i12 + 2], set.children[_i12] + oldOffset + 1);
++    for (var _i11 = 0; _i11 < set.children.length; _i11 += 3) gather(set.children[_i11 + 2], set.children[_i11] + oldOffset + 1);
    }
 -  for (var i = 0; i < children.length; i += 3) if (children[i + 1] == -1) gather(children[i + 2], oldChildren[i] + oldOffset + 1);
 -  return decorations;
@@ -400,10 +429,15 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
 +      children[kept++] = children[i];
 +      children[kept++] = children[i + 1];
 +      children[kept++] = children[i + 2];
-+    }
-+  }
+     }
+   }
+-  return found;
 +  children.length = kept;
-+}
+ }
+-function withoutNulls(array) {
+-  var result = [];
+-  for (var i = 0; i < array.length; i++) if (array[i] != null) result.push(array[i]);
+-  return result;
 +var SpanCursor = function () {
 +  function SpanCursor(spans) {
 +    _classCallCheck(this, SpanCursor);
@@ -417,29 +451,10 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
 +      var found;
 +      while (this.next < this.spans.length && this.spans[this.next].from < to) {
 +        var span = this.spans[this.next++];
-+        if (span.from > from && span.to < to) (found || (found = [])).push(span);
-+        else
-+          this.spans[this.kept++] = span;
++        if (span.from > from && span.to < to) (found || (found = [])).push(span);else this.spans[this.kept++] = span;
 +      }
 +      return found;
-     }
--  }
--  return found;
--}
--function withoutNulls(array) {
--  var result = [];
--  for (var i = 0; i < array.length; i++) if (array[i] != null) result.push(array[i]);
--  return result;
--}
--function buildTree(spans, node, offset, options) {
--  var children = [],
--    hasNulls = false;
--  node.forEach(function (childNode, localStart) {
--    var found = takeSpansForNode(spans, childNode, localStart + offset);
--    if (found) {
--      hasNulls = true;
--      var subtree = buildTree(found, childNode, offset + localStart + 1, options);
--      if (subtree != empty) children.push(localStart, localStart + childNode.nodeSize, subtree);
++    }
 +  }, {
 +    key: "rest",
 +    value: function rest() {
@@ -454,7 +469,8 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
 +function removalKeys(spans, from, to) {
 +  var keys = new Set();
 +  for (var i = from; i < to; i++) {
-+    var type = spans[i].type, key = type instanceof WidgetType ? type.spec.key : null;
++    var type = spans[i].type,
++      key = type instanceof WidgetType ? type.spec.key : null;
 +    if (key != null && typeof key != "string") return null;
 +    keys.add(key || type);
 +  }
@@ -462,9 +478,11 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
 +}
 +function removeLocal(local, spans, offset) {
 +  if (!spans.length) return local;
-+  var kept, keys = null;
++  var kept,
++    keys = null;
 +  for (var i = 0, j = 0, end = 0; i < local.length; i++) {
-+    var span = local[i], remove = false;
++    var span = local[i],
++      remove = false;
 +    while (j < spans.length && byPos(span, spans[j], offset) > 0) j++;
 +    if (j < spans.length && !byPos(span, spans[j], offset)) {
 +      if (j >= end) {
@@ -472,40 +490,50 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
 +        while (end < spans.length && !byPos(spans[j], spans[end])) end++;
 +        keys = end > j + 1 ? removalKeys(spans, j, end) : null;
 +      }
-+      if (keys && span.type instanceof WidgetType && typeof span.spec.key == "string" &&
-+        span.spec.key && Object.prototype.propertyIsEnumerable.call(span.spec, "key")) {
++      if (keys && span.type instanceof WidgetType && typeof span.spec.key == "string" && span.spec.key && Object.prototype.propertyIsEnumerable.call(span.spec, "key")) {
 +        remove = keys.has(span.spec.key);
 +      } else if (keys && keys.has(span.type)) {
 +        remove = true;
 +      } else {
-+        for (var k = j; k < end; k++)
-+          if (span.eq(spans[k], offset)) {
-+            remove = true;
-+            break;
-+          }
++        for (var k = j; k < end; k++) if (span.eq(spans[k], offset)) {
++          remove = true;
++          break;
++        }
 +      }
-     }
++    }
 +    if (remove) {
 +      if (!kept) kept = local.slice(0, i);
-+    } else if (kept)
-+      kept.push(span);
++    } else if (kept) kept.push(span);
 +  }
 +  return kept || local;
-+}
-+function buildTree(spans, node, offset, options, base) {
-+  if (base === void 0) { base = empty; }
-+  var batch = new SpanCursor(spans), old = base.children, next = 0;
+ }
+ function buildTree(spans, node, offset, options) {
+-  var children = [],
+-    hasNulls = false;
+-  node.forEach(function (childNode, localStart) {
+-    var found = takeSpansForNode(spans, childNode, localStart + offset);
+-    if (found) {
+-      hasNulls = true;
+-      var subtree = buildTree(found, childNode, offset + localStart + 1, options);
+-      if (subtree != empty) children.push(localStart, localStart + childNode.nodeSize, subtree);
+-    }
++  var base = arguments.length > 4 && arguments[4] !== undefined ? arguments[4] : empty;
++  var batch = new SpanCursor(spans),
++    old = base.children,
++    next = 0;
 +  var children;
 +  var endPos = Math.min(spans[spans.length - 1].from - offset, node.content.size);
 +  node.nodesBetween(spans[0].from - offset, endPos, function (child, start) {
 +    if (child.isLeaf) return false;
-+    var end = start + child.nodeSize, found = batch.take(offset + start, offset + end);
++    var end = start + child.nodeSize,
++      found = batch.take(offset + start, offset + end);
 +    if (!found) return false;
 +    while (next < old.length && old[next] < start) {
 +      if (children) children.push(old[next], old[next + 1], old[next + 2]);
 +      next += 3;
 +    }
-+    var exists = old[next] == start, prev = exists ? old[next + 2] : empty;
++    var exists = old[next] == start,
++      prev = exists ? old[next + 2] : empty;
 +    var set = buildTree(found, child, offset + start + 1, options, prev);
 +    if (!children && set != prev) children = old.slice(0, next);
 +    if (exists) next += 3;
@@ -513,77 +541,52 @@ index d52a5260a7b9924b2865053ea1e8c6484225277b..11f53839185b7b793c5ff48564448788
 +    return false;
    });
 -  var locals = moveSpans(hasNulls ? withoutNulls(spans) : spans, -offset).sort(byPos);
--  for (var i = 0; i < locals.length; i++) if (!locals[i].type.valid(node, locals[i])) {
--    if (options.onRemove) options.onRemove(locals[i].spec);
--    locals.splice(i--, 1);
--  }
+-  if (locals.length) {
+-    var cur = new FragmentCursor(node.content);
+-    for (var i = 0; i < locals.length; i++) if (!locals[i].type.valid(node, locals[i], cur)) {
+-      if (options.onRemove) options.onRemove(locals[i].spec);
+-      locals.splice(i--, 1);
++  if (children) for (; next < old.length; next++) children.push(old[next]);
++  var local = moveSpans(batch.rest(), -offset),
++    kept = 0,
++    cur = new FragmentCursor(node.content);
++  var _iterator4 = _createForOfIteratorHelper(local),
++    _step4;
++  try {
++    for (_iterator4.s(); !(_step4 = _iterator4.n()).done;) {
++      var span = _step4.value;
++      if (span.type.valid(node, span, cur)) local[kept++] = span;else if (options.onRemove) options.onRemove(span.spec);
+     }
++  } catch (err) {
++    _iterator4.e(err);
++  } finally {
++    _iterator4.f();
+   }
 -  return locals.length || children.length ? new DecorationSet(locals, children) : empty;
--}
--function byPos(a, b) {
--  return a.from - b.from || a.to - b.to;
-+  if (children)
-+    for (; next < old.length; next++)
-+      children.push(old[next]);
-+  var local = moveSpans(batch.rest(), -offset), kept = 0, pos = { index: 0, offset: 0 };
-+  for (var _i = 0, local_1 = local; _i < local_1.length; _i++) {
-+    var span = local_1[_i];
-+    if (span.type.valid(node, span, pos)) local[kept++] = span;
-+    else if (options.onRemove)
-+      options.onRemove(span.spec);
-+  }
 +  local.length = kept;
 +  if (!local.length && !children) return base;
 +  if (local.length && base.local.length) local = base.local.concat(local).sort(byPos);
 +  return new DecorationSet(local.length ? local : base.local, children || old, base);
-+}
-+function byPos(a, b, offset) {
-+  if (offset === void 0) { offset = 0; }
+ }
+ function byPos(a, b) {
+-  return a.from - b.from || a.to - b.to;
++  var offset = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : 0;
 +  return a.from + offset - b.from || a.to + offset - b.to;
  }
  function removeOverlap(spans) {
    var working = spans;
-@@ -4350,6 +4470,7 @@ var DOMObserver = function () {
-     this.flushingSoon = -1;
-     this.observer = null;
-     this.currentSelection = new SelectionState();
-+    this.selectionDocument = null;
-     this.onCharData = null;
-     this.suppressingSelectionUpdates = false;
-     this.lastChangedTextNode = null;
-@@ -4428,12 +4549,13 @@ var DOMObserver = function () {
-   }, {
-     key: "connectSelection",
-     value: function connectSelection() {
--      this.view.dom.ownerDocument.addEventListener("selectionchange", this.onSelectionChange);
-+      // The document the selection listener is on, which is not the view's once the view moves.
-+      (this.selectionDocument = this.view.dom.ownerDocument).addEventListener("selectionchange", this.onSelectionChange);
-     }
-   }, {
-     key: "disconnectSelection",
-     value: function disconnectSelection() {
--      this.view.dom.ownerDocument.removeEventListener("selectionchange", this.onSelectionChange);
-+      if (this.selectionDocument) this.selectionDocument.removeEventListener("selectionchange", this.onSelectionChange);
-     }
-   }, {
-     key: "suppressSelectionUpdates",
-@@ -5337,6 +5459,12 @@ var EditorView = function () {
+@@ -5527,6 +5651,7 @@
      key: "updateRoot",
      value: function updateRoot() {
        this._root = null;
-+      // A view moved to another document listens for selection changes there.
-+      var observer = this.domObserver;
-+      if (observer.selectionDocument && observer.selectionDocument != this.dom.ownerDocument) {
-+        observer.disconnectSelection();
-+        observer.connectSelection();
-+      }
++      this.domSel.ensureListener();
      }
    }, {
      key: "posAtCoords",
 diff --git a/dist/index.d.cts b/dist/index.d.cts
-index f738f6876f3fae6b4f055e0c9e8532404f793f73..9f2d9e3a775911605203399b7a87c882df2f39de 100644
 --- a/dist/index.d.cts
 +++ b/dist/index.d.cts
-@@ -186,6 +186,7 @@ them. This is a persistent data structure—it is not modified,
+@@ -186,6 +186,7 @@
  updates create a new value.
  */
  declare class DecorationSet implements DecorationSource {
@@ -591,7 +594,7 @@ index f738f6876f3fae6b4f055e0c9e8532404f793f73..9f2d9e3a775911605203399b7a87c882
      /**
      Create a set of decorations, using the structure of the given
      document. This will consume (modify) the `decorations` array, so
-@@ -221,7 +222,6 @@ declare class DecorationSet implements DecorationSource {
+@@ -221,7 +222,6 @@
      structure.
      */
      add(doc: Node, decorations: Decoration[]): DecorationSet;
@@ -600,10 +603,9 @@ index f738f6876f3fae6b4f055e0c9e8532404f793f73..9f2d9e3a775911605203399b7a87c882
      Create a new set that contains the decorations in this set, minus
      the ones in the given array.
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index f738f6876f3fae6b4f055e0c9e8532404f793f73..9f2d9e3a775911605203399b7a87c882df2f39de 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -186,6 +186,7 @@ them. This is a persistent data structure—it is not modified,
+@@ -186,6 +186,7 @@
  updates create a new value.
  */
  declare class DecorationSet implements DecorationSource {
@@ -611,7 +613,7 @@ index f738f6876f3fae6b4f055e0c9e8532404f793f73..9f2d9e3a775911605203399b7a87c882
      /**
      Create a set of decorations, using the structure of the given
      document. This will consume (modify) the `decorations` array, so
-@@ -221,7 +222,6 @@ declare class DecorationSet implements DecorationSource {
+@@ -221,7 +222,6 @@
      structure.
      */
      add(doc: Node, decorations: Decoration[]): DecorationSet;
@@ -620,104 +622,64 @@ index f738f6876f3fae6b4f055e0c9e8532404f793f73..9f2d9e3a775911605203399b7a87c882
      Create a new set that contains the decorations in this set, minus
      the ones in the given array.
 diff --git a/dist/index.js b/dist/index.js
-index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624061e5ef1 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -3152,8 +3152,11 @@ function initInput(view) {
-     for (let event in handlers) {
-         let handler = handlers[event];
-         view.dom.addEventListener(event, view.input.eventHandlers[event] = (event) => {
--            if (eventBelongsToView(view, event) && !runCustomHandler(view, event) &&
--                (view.editable || !(event.type in editHandlers)))
-+            if (!eventBelongsToView(view, event))
-+                return;
-+            if (readsSelection(view, event))
+@@ -1,6 +1,6 @@
+ import { TextSelection, NodeSelection, AllSelection, Selection } from 'prosemirror-state';
+ import { DOMSerializer, Fragment, Mark, Slice, DOMParser } from 'prosemirror-model';
+-import { dropPoint, StepMap } from 'prosemirror-transform';
++import { dropPoint } from 'prosemirror-transform';
+ 
+ const domIndex = function (node) {
+     for (var index = 0;; index++) {
+@@ -3291,6 +3291,10 @@
+                 (event.type == "keydown" || event.type == "beforeinput") &&
+                 event.isComposing === false)
+                 leaveComposition(view, true);
++            // Clipboard and beforeinput handlers may run before selectionchange.
++            if (type == "copy" || type == "cut" || type == "paste" ||
++                type == "beforeinput" && !view.composing && !event.isComposing)
 +                view.domObserver.flush();
-+            if (!runCustomHandler(view, event) && (view.editable || !(event.type in editHandlers)))
+             if (!runCustomHandler(view, event) && (view.editable || !(event.type in editHandlers)))
                  handler(view, event);
          }, passiveHandlers[event] ? { passive: true } : undefined);
+@@ -3630,6 +3634,7 @@
+         // created for the initial position.
+         this.anchorRange = null;
+         this.startDoc = view.state.doc;
++        this.startSelection = view.state.selection;
+         this.selectNode = !!event[selectNodeModifier];
+         this.extend = event.shiftKey;
+         this.anchorDoc = this.startDoc;
+@@ -3713,8 +3718,16 @@
+         let handled = false;
+         if (!this.didMove)
+             handled = this.maybeRunHandler(pos, event);
+-        if (!handled && this.lastPos < 0)
+-            this.select(pos);
++        if (!handled && this.lastPos < 0 && !event.defaultPrevented) {
++            // A press in selected text leaves the browser free to start a drag.
++            // It can also finish a new selection before selectionchange arrives.
++            if (this.mightDrag === true) {
++                setSelectionOrigin(this.view, "pointer");
++                this.view.domObserver.flush();
++            }
++            if (this.view.state.selection.eq(this.startSelection))
++                this.select(pos);
++        }
+         event.preventDefault();
      }
-@@ -3164,6 +3167,19 @@ function initInput(view) {
-         view.dom.addEventListener("input", () => null);
-     ensureListeners(view);
- }
-+// A key, an input, a copy, a cut or a paste acts on the selection, and the browser may have moved
-+// it without its selectionchange event having arrived yet: a key pressed right after native
-+// navigation. Read the DOM selection first, as that event would have.
-+function readsSelection(view, event) {
-+    switch (event.type) {
-+        case "keydown": return !view.composing && !event.isComposing && event.keyCode != 229;
-+        case "beforeinput": return !view.composing && !event.isComposing;
-+        case "copy":
-+        case "cut":
-+        case "paste": return true;
-+        default: return false;
-+    }
-+}
- function setSelectionOrigin(view, origin) {
-     view.input.lastSelectionOrigin = origin;
-     view.input.lastSelectionTime = Date.now();
-@@ -3377,9 +3393,12 @@ handlers.mousedown = (view, _event) => {
-         view.input.lastClick.button == event.button) {
-         if (view.input.lastClick.type == "singleClick")
-             type = "doubleClick";
--        else if (view.input.lastClick.type == "doubleClick")
-+        else if (view.input.lastClick.type == "doubleClick" || view.input.lastClick.type == "tripleClick")
-             type = "tripleClick";
+     move(event) {
+@@ -4193,6 +4206,8 @@
+                 let curSel = view.domSel.readRange();
+                 if (curSel && startSel.eq(curSel))
+                     view.domSel.sync();
++                else if (view.docView && view.hasFocus())
++                    view.domObserver.flush();
+             }, 20);
+         }
      }
-+    else if (event.button == 0 && !event[selectNodeModifier] && event.detail >= 3) {
-+        type = "tripleClick";
-+    }
-     view.input.lastClick = { time: now, x: event.clientX, y: event.clientY, type, button: event.button };
-     if (view.input.mouseDown)
-         view.input.mouseDown.done();
-@@ -3394,6 +3413,8 @@ handlers.mousedown = (view, _event) => {
-     }
-     else {
-         setSelectionOrigin(view, "pointer");
-+        // The browser selects the word or the paragraph itself. Read what it selected at release.
-+        view.root.addEventListener("mouseup", () => view.domObserver.flush(), { once: true });
-     }
- };
- class MouseDown {
-@@ -3415,6 +3436,9 @@ class MouseDown {
-         this.view.root.removeEventListener("mousemove", this.move);
-         if (this.view.input.mouseDown == this)
-             this.view.input.mouseDown = null;
-+        // The selection a press and a drag made is read at their release, not when its
-+        // selectionchange arrives, which can be after the next event.
-+        this.view.domObserver.flush();
-     }
-     delaySelUpdate() { return false; }
- }
-@@ -3928,6 +3952,10 @@ handlers.focus = view => {
-         view.domObserver.start();
-         view.focused = true;
-         setTimeout(() => {
-+            // Native navigation can finish before its queued selectionchange event. Read that
-+            // pending selection before deciding whether focus needs a DOM restoration.
-+            if (view.docView && view.hasFocus())
-+                view.domObserver.flush();
-             if (view.docView && view.hasFocus() && !view.domObserver.currentSelection.eq(view.domSelectionRange()))
-                 selectionToDOM(view);
-         }, 20);
-@@ -4038,9 +4066,12 @@ class NodeType {
-             return null;
-         return new Decoration(from.pos - offset, to.pos - offset, this);
-     }
--    valid(node, span) {
--        let { index, offset } = node.content.findIndex(span.from), child;
--        return offset == span.from && !(child = node.child(index)).isText && offset + child.nodeSize == span.to;
-+    valid(node, span, pos = { index: 0, offset: 0 }) {
-+        // Local spans arrive in order. Resume at the previous child.
-+        while (pos.offset < span.from && pos.index < node.childCount)
-+            pos.offset += node.child(pos.index++).nodeSize;
-+        let child = node.maybeChild(pos.index);
-+        return pos.offset == span.from && !!child && !child.isText && pos.offset + child.nodeSize == span.to;
-     }
-     eq(other) {
-         return this == other ||
-@@ -4145,9 +4176,16 @@ class DecorationSet {
+@@ -4424,9 +4439,16 @@
      /**
      @internal
      */
@@ -735,7 +697,7 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
      }
      /**
      Create a set of decorations, using the structure of the given
-@@ -4155,7 +4193,7 @@ class DecorationSet {
+@@ -4434,7 +4456,7 @@
      you must make a copy if you want need to preserve that.
      */
      static create(doc, decorations) {
@@ -744,23 +706,28 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
      }
      /**
      Find all decorations in this set which touch the given range
-@@ -4171,16 +4209,18 @@ class DecorationSet {
+@@ -4450,22 +4472,18 @@
          return result;
      }
      findInner(start, end, result, offset, predicate) {
 -        for (let i = 0; i < this.local.length; i++) {
 -            let span = this.local[i];
--            if (span.from <= end && span.to >= start && (!predicate || predicate(span.spec)))
+-            // Spans are sorted by start position.
+-            if (span.from > end)
+-                break;
 +        let { local, children } = this;
 +        let from = start - this.maxSpan;
 +        let first = from > 0 ? lowerBound(local.length, i => local[i].from < from) : 0;
 +        for (let i = first; i < local.length && local[i].from <= end; i++) {
 +            let span = local[i];
-+            if (span.to >= start && (!predicate || predicate(span.spec)))
+             if (span.to >= start && (!predicate || predicate(span.spec)))
                  result.push(span.copy(span.from + offset, span.to + offset));
          }
 -        for (let i = 0; i < this.children.length; i += 3) {
--            if (this.children[i] < end && this.children[i + 1] > start) {
+-            // Children are sorted by start position.
+-            if (this.children[i] >= end)
+-                break;
+-            if (this.children[i + 1] > start) {
 -                let childOff = this.children[i] + 1;
 -                this.children[i + 2].findInner(start - childOff, end - childOff, result, offset + childOff, predicate);
 -            }
@@ -771,26 +738,65 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
          }
      }
      /**
-@@ -4199,15 +4239,13 @@ class DecorationSet {
+@@ -4473,33 +4491,37 @@
+     document.
+     */
+     map(mapping, doc, options) {
+-        var _a;
+-        if (this == empty || mapping.maps.length == 0)
++        if (this == empty || mapping.from == mapping.to)
+             return this;
+-        let composed = StepMap.empty;
+-        for (let i = mapping.from; i < mapping.to; i++)
+-            composed = composed.compose(mapping.maps[i]);
+-        return this.mapInner(doc, 0, 0, { mapping, composed, onRemove: (_a = options === null || options === void 0 ? void 0 : options.onRemove) !== null && _a !== void 0 ? _a : (() => { }) });
++        // Keep each step's full extent, including the gap that can change
++        // parent in a wrap. A composed map loses these step boundaries.
++        let ranges = [];
++        for (let i = mapping.from; i < mapping.to; i++) {
++            let step = mapping.maps[i], from = Infinity, to = -1, delta = 0;
++            step.forEach((start, end, _newStart, newEnd) => {
++                from = Math.min(from, start);
++                to = newEnd;
++                delta = newEnd - end;
++            });
++            if (from <= to)
++                ranges.push({ step, from, to, delta });
++        }
++        return this.mapInner(doc, 0, 0, { mapping, ranges, onRemove: options === null || options === void 0 ? void 0 : options.onRemove });
+     }
+     /**
+     @internal
+     */
+     mapInner(node, offset, oldOffset, cx) {
          let newLocal;
-         for (let i = 0; i < this.local.length; i++) {
-             let mapped = this.local[i].map(mapping, offset, oldOffset);
--            if (mapped && mapped.type.valid(node, mapped))
-+            if (mapped)
-                 (newLocal || (newLocal = [])).push(mapped);
-             else if (options.onRemove)
-                 options.onRemove(this.local[i].spec);
-         }
+-        if (this.local.length) {
+-            let cur = new FragmentCursor(node.content);
+-            for (let i = 0; i < this.local.length; i++) {
+-                let mapped = this.local[i].map(cx.mapping, offset, oldOffset);
+-                if (mapped && mapped.type.valid(node, mapped, cur))
+-                    (newLocal || (newLocal = [])).push(mapped);
+-                else if (cx.onRemove)
+-                    cx.onRemove(this.local[i].spec);
+-            }
+-        }
 -        if (this.children.length)
--            return mapChildren(this.children, newLocal || [], mapping, node, offset, oldOffset, options);
+-            return mapChildren(this.children, newLocal || [], node, offset, oldOffset, cx);
 -        else
 -            return newLocal ? new DecorationSet(newLocal.sort(byPos), none) : empty;
++        for (let i = 0; i < this.local.length; i++) {
++            let mapped = this.local[i].map(cx.mapping, offset, oldOffset);
++            if (mapped)
++                (newLocal || (newLocal = [])).push(mapped);
++            else if (cx.onRemove)
++                cx.onRemove(this.local[i].spec);
++        }
 +        return this.children.length || newLocal
-+            ? mapChildren(this.children, newLocal || [], mapping, node, offset, oldOffset, options) : empty;
++            ? mapChildren(this.children, newLocal || [], node, offset, oldOffset, cx) : empty;
      }
      /**
      Add the given array of decorations to the ones in the set,
-@@ -4218,31 +4256,7 @@ class DecorationSet {
+@@ -4510,34 +4532,7 @@
      add(doc, decorations) {
          if (!decorations.length)
              return this;
@@ -814,16 +820,19 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
 -                children.splice(childIndex, 0, childOffset, childOffset + childNode.nodeSize, buildTree(found, childNode, baseOffset + 1, noSpec));
 -            childIndex += 3;
 -        });
--        let local = moveSpans(childIndex ? withoutNulls(decorations) : decorations, -offset);
--        for (let i = 0; i < local.length; i++)
--            if (!local[i].type.valid(doc, local[i]))
--                local.splice(i--, 1);
+-        let local = moveSpans(childIndex ? withoutNulls(decorations) : decorations, -offset).sort(byPos);
+-        if (local.length) {
+-            let cur = new FragmentCursor(doc.content);
+-            for (let i = 0; i < local.length; i++)
+-                if (!local[i].type.valid(doc, local[i], cur))
+-                    local.splice(i--, 1);
+-        }
 -        return new DecorationSet(local.length ? this.local.concat(local).sort(byPos) : this.local, children || this.children);
 +        return buildTree(decorations.sort(byPos), doc, 0, noSpec, this);
      }
      /**
      Create a new set that contains the decorations in this set, minus
-@@ -4251,46 +4265,45 @@ class DecorationSet {
+@@ -4546,46 +4541,45 @@
      remove(decorations) {
          if (decorations.length == 0 || this == empty)
              return this;
@@ -872,16 +881,8 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
 -            else {
 -                children.splice(i, 3);
 -                i -= 3;
-+                if (children && child != empty) {
-+                    children[kept++] = from;
-+                    children[kept++] = to;
-+                    children[kept++] = child;
-+                }
-             }
-+            if (children && kept < i)
-+                children.splice(kept, i - kept);
-+            decorations = batch.rest();
-         }
+-            }
+-        }
 -        if (local.length)
 -            for (let i = 0, span; i < decorations.length; i++)
 -                if (span = decorations[i]) {
@@ -891,8 +892,17 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
 -                                local = this.local.slice();
 -                            local.splice(j--, 1);
 -                        }
--                }
++                if (children && child != empty) {
++                    children[kept++] = from;
++                    children[kept++] = to;
++                    children[kept++] = child;
+                 }
 -        if (children == this.children && local == this.local)
++            }
++            if (children && kept < i)
++                children.splice(kept, i - kept);
++            decorations = batch.rest();
++        }
 +        let local = removeLocal(this.local, decorations, offset);
 +        if (!children && local == this.local)
              return this;
@@ -902,7 +912,7 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
      }
      forChild(offset, node) {
          if (this == empty)
-@@ -4441,21 +4454,36 @@ class DecorationGroup {
+@@ -4745,31 +4739,44 @@
              this.members[i].forEachSet(f);
      }
  }
@@ -917,43 +927,50 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
 +    }
 +    return lo;
 +}
- function mapChildren(oldChildren, newLocal, mapping, node, offset, oldOffset, options) {
-     let children = oldChildren.slice();
-     // Mark the children that are directly touched by changes, and
-     // move those that are after the changes.
--    for (let i = 0, baseOffset = oldOffset; i < mapping.maps.length; i++) {
--        let moved = 0;
-+    let ranges = [];
-+    for (let i = mapping.from, baseOffset = oldOffset; i < mapping.to; i++) {
-+        let moved = 0, first = Infinity, last = -Infinity;
-         mapping.maps[i].forEach((oldStart, oldEnd, newStart, newEnd) => {
-+            // The preserved gap between replacements can change parent.
-+            first = Math.min(first, oldStart);
-+            last = newEnd;
-             let dSize = (newEnd - newStart) - (oldEnd - oldStart);
-             for (let i = 0; i < children.length; i += 3) {
-                 let end = children[i + 1];
--                if (end < 0 || oldStart > end + baseOffset - moved)
-+                if (end < 0 || first >= end + baseOffset)
-                     continue;
-                 let start = children[i] + baseOffset - moved;
--                if (oldEnd >= start) {
--                    children[i + 1] = oldStart <= start ? -2 : -1;
-+                if (oldEnd > start) {
-+                    children[i + 1] = first <= start ? -2 : -1;
-                 }
-                 else if (oldStart >= baseOffset && dSize) {
-                     children[i] += dSize;
-@@ -4464,7 +4492,15 @@ function mapChildren(oldChildren, newLocal, mapping, node, offset, oldOffset, op
+ function mapChildren(oldChildren, newLocal, node, offset, oldOffset, cx) {
+-    let children = oldChildren.slice(), rs = cx.composed.ranges;
+-    // Mark the children that are directly touched by changes, and move
+-    // those that are after the changes. Setting the end position to -1
+-    // means a child has changes in it, but doesn't have changes
+-    // crossing its boundaries. -2 means the boundaries are changed, and
+-    // we need to rebuild the decoration tree for that node.
+-    for (let i = 0; i < children.length; i += 3) {
+-        let start = children[i], end = children[i + 1];
+-        let startPos = start + oldOffset, endPos = end + oldOffset;
+-        for (let j = 0; j < rs.length;) {
+-            let from = rs[j++], del = rs[j++], ins = rs[j++], to = from + del;
+-            if (from > endPos)
+-                break;
+-            if (to >= startPos) {
+-                end = Math.min(end, from <= startPos ? -2 : -1);
++    let children = oldChildren.slice(), { mapping, ranges } = cx;
++    // Mark touched children and shift untouched siblings. A step's
++    // output end minus its total size change gives its input end.
++    let baseOffset = oldOffset;
++    for (let i = 0; i < ranges.length; i++) {
++        let { step, from, to, delta } = ranges[i];
++        for (let i = 0; i < children.length; i += 3) {
++            let end = children[i + 1];
++            if (end < 0 || from >= end + baseOffset)
++                continue;
++            let start = children[i] + baseOffset;
++            if (to - delta > start) {
++                children[i + 1] = from <= start ? -2 : -1;
              }
-             moved += dSize;
-         });
--        baseOffset = mapping.maps[i].map(baseOffset, -1);
-+        if (first <= last)
-+            ranges.push({ from: first, to: last, delta: moved });
+-            else if (from >= oldOffset && ins != del) {
+-                start += ins - del;
+-                if (end > -1)
+-                    end += ins - del;
++            else if (from >= baseOffset && delta) {
++                children[i] += delta;
++                children[i + 1] += delta;
+             }
+         }
+-        children[i] = start;
+-        children[i + 1] = end;
 +        // A mirror may recover a deleted opening token later. Until then
 +        // there is no stable origin for the children's relative positions.
-+        let next = mapping.maps[i].mapResult(baseOffset, -1);
++        let next = step.mapResult(baseOffset, -1);
 +        if (next.deleted)
 +            for (let j = 1; j < children.length; j += 3)
 +                children[j] = -2;
@@ -961,11 +978,11 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
      }
      // Find the child nodes that still correspond to a single node,
      // recursively call mapInner on them and update their positions.
-@@ -4476,18 +4512,18 @@ function mapChildren(oldChildren, newLocal, mapping, node, offset, oldOffset, op
+@@ -4781,18 +4788,18 @@
                  children[i + 1] = -1;
                  continue;
              }
--            let from = mapping.map(oldChildren[i] + oldOffset), fromLocal = from - offset;
+-            let from = cx.mapping.map(oldChildren[i] + oldOffset), fromLocal = from - offset;
 -            if (fromLocal < 0 || fromLocal >= node.content.size) {
 +            let start = mapping.mapResult(oldChildren[i] + oldOffset), fromLocal = start.pos - offset;
 +            if (start.deleted || fromLocal < 0 || fromLocal >= node.content.size) {
@@ -973,26 +990,26 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
                  continue;
              }
              // Must read oldChildren because children was tagged with -1
--            let to = mapping.map(oldChildren[i + 1] + oldOffset, -1), toLocal = to - offset;
+-            let to = cx.mapping.map(oldChildren[i + 1] + oldOffset, -1), toLocal = to - offset;
 +            let end = mapping.mapResult(oldChildren[i + 1] + oldOffset, -1), toLocal = end.pos - offset;
              let { index, offset: childOffset } = node.content.findIndex(fromLocal);
              let childNode = node.maybeChild(index);
 -            if (childNode && childOffset == fromLocal && childOffset + childNode.nodeSize == toLocal) {
 +            if (!end.deleted && childNode && childOffset == fromLocal && childOffset + childNode.nodeSize == toLocal) {
                  let mapped = children[i + 2]
--                    .mapInner(mapping, childNode, from + 1, oldChildren[i] + oldOffset + 1, options);
-+                    .mapInner(mapping, childNode, start.pos + 1, oldChildren[i] + oldOffset + 1, options);
+-                    .mapInner(childNode, from + 1, oldChildren[i] + oldOffset + 1, cx);
++                    .mapInner(childNode, start.pos + 1, oldChildren[i] + oldOffset + 1, cx);
                  if (mapped != empty) {
                      children[i] = fromLocal;
                      children[i + 1] = toLocal;
-@@ -4502,24 +4538,29 @@ function mapChildren(oldChildren, newLocal, mapping, node, offset, oldOffset, op
+@@ -4807,24 +4814,29 @@
                  mustRebuild = true;
              }
          }
 -    // Remaining children must be collected and rebuilt into the appropriate structure
 -    if (mustRebuild) {
--        let decorations = mapAndGatherRemainingDecorations(children, oldChildren, newLocal, mapping, offset, oldOffset, options);
--        let built = buildTree(decorations, node, 0, options);
+-        let decorations = mapAndGatherRemainingDecorations(children, oldChildren, newLocal, offset, oldOffset, cx);
+-        let built = buildTree(decorations, node, 0, cx);
 -        newLocal = built.local;
 -        for (let i = 0; i < children.length; i += 3)
 -            if (children[i + 1] < 0) {
@@ -1024,13 +1041,13 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
 +    newLocal.length = kept;
 +    // Reinsert the gathered decorations alongside the children we kept.
 +    if (mustRebuild)
-+        mapAndGatherRemainingDecorations(children, oldChildren, pending, mapping, offset, oldOffset, options);
++        mapAndGatherRemainingDecorations(children, oldChildren, pending, offset, oldOffset, cx);
 +    let base = newLocal.length || children.length ? new DecorationSet(newLocal.sort(byPos), children) : empty;
-+    return pending.length ? buildTree(pending.sort(byPos), node, 0, options, base) : base;
++    return pending.length ? buildTree(pending.sort(byPos), node, 0, cx, base) : base;
  }
  function moveSpans(spans, offset) {
      if (!offset || !spans.length)
-@@ -4544,59 +4585,148 @@ function mapAndGatherRemainingDecorations(children, oldChildren, decorations, ma
+@@ -4849,62 +4861,148 @@
          for (let i = 0; i < set.children.length; i += 3)
              gather(set.children[i + 2], set.children[i] + oldOffset + 1);
      }
@@ -1066,6 +1083,20 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
 -        if (array[i] != null)
 -            result.push(array[i]);
 -    return result;
+-}
+-// Build up a tree that corresponds to a set of decorations. `offset`
+-// is a base offset that should be subtracted from the `from` and `to`
+-// positions in the spans (so that we don't have to allocate new spans
+-// for recursive calls).
+-function buildTree(spans, node, offset, options) {
+-    let children = [], hasNulls = false;
+-    node.forEach((childNode, localStart) => {
+-        let found = takeSpansForNode(spans, childNode, localStart + offset);
+-        if (found) {
+-            hasNulls = true;
+-            let subtree = buildTree(found, childNode, offset + localStart + 1, options);
+-            if (subtree != empty)
+-                children.push(localStart, localStart + childNode.nodeSize, subtree);
 +// Children are disjoint and ordered. Each start can belong to at most
 +// one child. Keep boundary and crossing spans at the current level.
 +class SpanCursor {
@@ -1082,7 +1113,16 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
 +                (found || (found = [])).push(span);
 +            else
 +                this.spans[this.kept++] = span;
-+        }
+         }
+-    });
+-    let locals = moveSpans(hasNulls ? withoutNulls(spans) : spans, -offset).sort(byPos);
+-    if (locals.length) {
+-        let cur = new FragmentCursor(node.content);
+-        for (let i = 0; i < locals.length; i++)
+-            if (!locals[i].type.valid(node, locals[i], cur)) {
+-                if (options.onRemove)
+-                    options.onRemove(locals[i].spec);
+-                locals.splice(i--, 1);
 +        return found;
 +    }
 +    rest() {
@@ -1092,20 +1132,7 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
 +        }
 +        return this.spans;
 +    }
- }
--// Build up a tree that corresponds to a set of decorations. `offset`
--// is a base offset that should be subtracted from the `from` and `to`
--// positions in the spans (so that we don't have to allocate new spans
--// for recursive calls).
--function buildTree(spans, node, offset, options) {
--    let children = [], hasNulls = false;
--    node.forEach((childNode, localStart) => {
--        let found = takeSpansForNode(spans, childNode, localStart + offset);
--        if (found) {
--            hasNulls = true;
--            let subtree = buildTree(found, childNode, offset + localStart + 1, options);
--            if (subtree != empty)
--                children.push(localStart, localStart + childNode.nodeSize, subtree);
++}
 +// Spans returned by find share their types with the stored spans.
 +// Nonempty widget keys also match independently of the renderer.
 +function removalKeys(spans, from, to) {
@@ -1149,23 +1176,16 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
 +                        remove = true;
 +                        break;
 +                    }
-+            }
-         }
--    });
--    let locals = moveSpans(hasNulls ? withoutNulls(spans) : spans, -offset).sort(byPos);
--    for (let i = 0; i < locals.length; i++)
--        if (!locals[i].type.valid(node, locals[i])) {
--            if (options.onRemove)
--                options.onRemove(locals[i].spec);
--            locals.splice(i--, 1);
+             }
++        }
 +        if (remove) {
 +            if (!kept)
 +                kept = local.slice(0, i);
-         }
--    return locals.length || children.length ? new DecorationSet(locals, children) : empty;
++        }
 +        else if (kept)
 +            kept.push(span);
-+    }
+     }
+-    return locals.length || children.length ? new DecorationSet(locals, children) : empty;
 +    return kept || local;
 +}
 +// Build from sorted spans, sharing untouched branches when adding to a set.
@@ -1197,9 +1217,9 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
 +    if (children)
 +        for (; next < old.length; next++)
 +            children.push(old[next]);
-+    let local = moveSpans(batch.rest(), -offset), kept = 0, pos = { index: 0, offset: 0 };
++    let local = moveSpans(batch.rest(), -offset), kept = 0, cur = new FragmentCursor(node.content);
 +    for (let span of local) {
-+        if (span.type.valid(node, span, pos))
++        if (span.type.valid(node, span, cur))
 +            local[kept++] = span;
 +        else if (options.onRemove)
 +            options.onRemove(span.spec);
@@ -1221,78 +1241,35 @@ index dc0d117b85e1da3eae915b4d8ff8e5e604683861..d3d4db55ac099f340cb37d250a68c624
  }
  // Scan a sorted array of decorations for partially overlapping spans,
  // and split those so that only fully overlapping spans are left (to
-@@ -4692,6 +4822,7 @@ class DOMObserver {
-         this.flushingSoon = -1;
-         this.observer = null;
-         this.currentSelection = new SelectionState;
-+        this.selectionDocument = null;
-         this.onCharData = null;
-         this.suppressingSelectionUpdates = false;
-         this.lastChangedTextNode = null;
-@@ -4761,10 +4892,12 @@ class DOMObserver {
-         this.disconnectSelection();
-     }
-     connectSelection() {
--        this.view.dom.ownerDocument.addEventListener("selectionchange", this.onSelectionChange);
-+        // The document the selection listener is on, which is not the view's once the view moves.
-+        (this.selectionDocument = this.view.dom.ownerDocument).addEventListener("selectionchange", this.onSelectionChange);
-     }
-     disconnectSelection() {
--        this.view.dom.ownerDocument.removeEventListener("selectionchange", this.onSelectionChange);
-+        if (this.selectionDocument)
-+            this.selectionDocument.removeEventListener("selectionchange", this.onSelectionChange);
-     }
-     suppressSelectionUpdates() {
-         this.suppressingSelectionUpdates = true;
-@@ -5782,6 +5915,12 @@ class EditorView {
+@@ -5936,6 +6034,7 @@
      */
      updateRoot() {
          this._root = null;
-+        // A view moved to another document listens for selection changes there.
-+        let observer = this.domObserver;
-+        if (observer.selectionDocument && observer.selectionDocument != this.dom.ownerDocument) {
-+            observer.disconnectSelection();
-+            observer.connectSelection();
-+        }
++        this.domSel.ensureListener();
      }
      /**
      Given a pair of viewport coordinates, return the document
 diff --git a/src/decoration.ts b/src/decoration.ts
-index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9911a4072 100644
 --- a/src/decoration.ts
 +++ b/src/decoration.ts
-@@ -13,7 +13,7 @@ function compareObjs(a: {[prop: string]: any}, b: {[prop: string]: any}) {
- export interface DecorationType {
-   spec: any
-   map(mapping: Mappable, span: Decoration, offset: number, oldOffset: number): Decoration | null
--  valid(node: Node, span: Decoration): boolean
-+  valid(node: Node, span: Decoration, pos?: {index: number, offset: number}): boolean
-   eq(other: DecorationType): boolean
-   destroy(dom: DOMNode): void
+@@ -296,8 +296,8 @@
+ 
+ type MapContext = {
+   mapping: Mapping,
+-  composed: StepMap,
+-  onRemove: (decorationSpec: any) => void
++  ranges: {step: StepMap, from: number, to: number, delta: number}[],
++  onRemove?: (decorationSpec: any) => void
  }
-@@ -88,9 +88,12 @@ export class NodeType implements DecorationType {
-     return new Decoration(from.pos - offset, to.pos - offset, this)
-   }
-
--  valid(node: Node, span: Decoration): boolean {
--    let {index, offset} = node.content.findIndex(span.from), child
--    return offset == span.from && !(child = node.child(index)).isText && offset + child.nodeSize == span.to
-+  valid(node: Node, span: Decoration, pos = {index: 0, offset: 0}): boolean {
-+    // Local spans arrive in order. Resume at the previous child.
-+    while (pos.offset < span.from && pos.index < node.childCount)
-+      pos.offset += node.child(pos.index++).nodeSize
-+    let child = node.maybeChild(pos.index)
-+    return pos.offset == span.from && !!child && !child.isText && pos.offset + child.nodeSize == span.to
-   }
-
-   eq(other: DecorationType): boolean {
-@@ -288,18 +291,23 @@ export class DecorationSet implements DecorationSource {
+ 
+ /// A collection of [decorations](#view.Decoration), organized in such
+@@ -309,18 +309,23 @@
    local: readonly Decoration[]
    /// @internal
    children: readonly (number | DecorationSet)[]
 +  // Local spans are sorted by start, but a long span can end after later ones.
 +  private readonly maxSpan: number = 0
-
+ 
    /// @internal
 -  constructor(local: readonly Decoration[], children: readonly (number | DecorationSet)[]) {
 +  constructor(local: readonly Decoration[], children: readonly (number | DecorationSet)[], base?: DecorationSet) {
@@ -1302,7 +1279,7 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
 +    else for (let i = 0; i < local.length; i++)
 +      this.maxSpan = Math.max(this.maxSpan, local[i].to - local[i].from)
    }
-
+ 
    /// Create a set of decorations, using the structure of the given
    /// document. This will consume (modify) the `decorations` array, so
    /// you must make a copy if you want need to preserve that.
@@ -1310,25 +1287,28 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
 -    return decorations.length ? buildTree(decorations, doc, 0, noSpec) : empty
 +    return decorations.length ? buildTree(decorations.sort(byPos), doc, 0, noSpec) : empty
    }
-
+ 
    /// Find all decorations in this set which touch the given range
-@@ -315,17 +323,19 @@ export class DecorationSet implements DecorationSource {
+@@ -336,21 +341,19 @@
    }
-
+ 
    private findInner(start: number, end: number, result: Decoration[], offset: number, predicate?: (spec: any) => boolean) {
 -    for (let i = 0; i < this.local.length; i++) {
 -      let span = this.local[i]
--      if (span.from <= end && span.to >= start && (!predicate || predicate(span.spec)))
+-      // Spans are sorted by start position.
+-      if (span.from > end) break
 +    let {local, children} = this
 +    let from = start - this.maxSpan
 +    let first = from > 0 ? lowerBound(local.length, i => local[i].from < from) : 0
 +    for (let i = first; i < local.length && local[i].from <= end; i++) {
 +      let span = local[i]
-+      if (span.to >= start && (!predicate || predicate(span.spec)))
+       if (span.to >= start && (!predicate || predicate(span.spec)))
          result.push(span.copy(span.from + offset, span.to + offset))
      }
 -    for (let i = 0; i < this.children.length; i += 3) {
--      if ((this.children[i] as number) < end && (this.children[i + 1] as number) > start) {
+-      // Children are sorted by start position.
+-      if ((this.children[i] as number) >= end) break
+-      if ((this.children[i + 1] as number) > start) {
 -        let childOff = (this.children[i] as number) + 1
 -        ;(this.children[i + 2] as DecorationSet).findInner(start - childOff, end - childOff,
 -                                                           result, offset + childOff, predicate)
@@ -1340,26 +1320,57 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
 +                                                    result, offset + childOff, predicate)
      }
    }
-
-@@ -348,14 +358,12 @@ export class DecorationSet implements DecorationSource {
+ 
+@@ -362,28 +365,33 @@
+     /// spec of that decoration.
+     onRemove?: (decorationSpec: any) => void
+   }) {
+-    if (this == empty || mapping.maps.length == 0) return this
+-    let composed = StepMap.empty
+-    for (let i = mapping.from; i < mapping.to; i++) composed = composed.compose(mapping.maps[i])
+-    return this.mapInner(doc, 0, 0, {mapping, composed, onRemove: options?.onRemove ?? (() => {})})
++    if (this == empty || mapping.from == mapping.to) return this
++    // Keep each step's full extent, including the gap that can change
++    // parent in a wrap. A composed map loses these step boundaries.
++    let ranges: MapContext["ranges"] = []
++    for (let i = mapping.from; i < mapping.to; i++) {
++      let step = mapping.maps[i], from = Infinity, to = -1, delta = 0
++      step.forEach((start, end, _newStart, newEnd) => {
++        from = Math.min(from, start)
++        to = newEnd
++        delta = newEnd - end
++      })
++      if (from <= to) ranges.push({step, from, to, delta})
++    }
++    return this.mapInner(doc, 0, 0, {mapping, ranges, onRemove: options?.onRemove})
+   }
+ 
+   /// @internal
+   mapInner(node: Node, offset: number, oldOffset: number, cx: MapContext) {
      let newLocal: Decoration[] | undefined
-     for (let i = 0; i < this.local.length; i++) {
-       let mapped = this.local[i].map(mapping, offset, oldOffset)
--      if (mapped && mapped.type.valid(node, mapped)) (newLocal || (newLocal = [])).push(mapped)
+-    if (this.local.length) {
+-      let cur = new FragmentCursor(node.content)
+-      for (let i = 0; i < this.local.length; i++) {
+-        let mapped = this.local[i].map(cx.mapping, offset, oldOffset)
+-        if (mapped && mapped.type.valid(node, mapped, cur)) (newLocal || (newLocal = [])).push(mapped)
+-        else if (cx.onRemove) cx.onRemove(this.local[i].spec)
+-      }
++    for (let i = 0; i < this.local.length; i++) {
++      let mapped = this.local[i].map(cx.mapping, offset, oldOffset)
 +      if (mapped) (newLocal || (newLocal = [])).push(mapped)
-       else if (options.onRemove) options.onRemove(this.local[i].spec)
++      else if (cx.onRemove) cx.onRemove(this.local[i].spec)
      }
-
+ 
 -    if (this.children.length)
--      return mapChildren(this.children, newLocal || [], mapping, node, offset, oldOffset, options)
+-      return mapChildren(this.children, newLocal || [], node, offset, oldOffset, cx)
 -    else
 -      return newLocal ? new DecorationSet(newLocal.sort(byPos), none) : empty
 +    return this.children.length || newLocal
-+      ? mapChildren(this.children, newLocal || [], mapping, node, offset, oldOffset, options) : empty
++      ? mapChildren(this.children, newLocal || [], node, offset, oldOffset, cx) : empty
    }
-
+ 
    /// Add the given array of decorations to the ones in the set,
-@@ -364,68 +372,49 @@ export class DecorationSet implements DecorationSource {
+@@ -392,71 +400,49 @@
    /// structure.
    add(doc: Node, decorations: Decoration[]) {
      if (!decorations.length) return this
@@ -1382,14 +1393,17 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
 -      childIndex += 3
 -    })
 -
--    let local = moveSpans(childIndex ? withoutNulls(decorations) : decorations, -offset)
--    for (let i = 0; i < local.length; i++) if (!local[i].type.valid(doc, local[i])) local.splice(i--, 1)
+-    let local = moveSpans(childIndex ? withoutNulls(decorations) : decorations, -offset).sort(byPos)
+-    if (local.length) {
+-      let cur = new FragmentCursor(doc.content)
+-      for (let i = 0; i < local.length; i++) if (!local[i].type.valid(doc, local[i], cur)) local.splice(i--, 1)
+-    }
 -
 -    return new DecorationSet(local.length ? this.local.concat(local).sort(byPos) : this.local,
 -                             children || this.children)
 +    return buildTree(decorations.sort(byPos), doc, 0, noSpec, this)
    }
-
+ 
    /// Create a new set that contains the decorations in this set, minus
    /// the ones in the given array.
    remove(decorations: Decoration[]) {
@@ -1460,12 +1474,12 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
 +    let result = children || this.children
 +    return local.length || result.length ? new DecorationSet(local, result, this) : empty
    }
-
+ 
    forChild(offset: number, node: Node): DecorationSet | DecorationGroup {
-@@ -565,6 +554,16 @@ class DecorationGroup implements DecorationSource {
+@@ -605,6 +591,16 @@
    }
  }
-
+ 
 +function lowerBound(length: number, before: (index: number) => boolean) {
 +  let lo = 0, hi = length
 +  while (lo < hi) {
@@ -1479,52 +1493,60 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
  function mapChildren(
    oldChildren: readonly (number | DecorationSet)[],
    newLocal: Decoration[],
-@@ -578,16 +577,20 @@ function mapChildren(
-
-   // Mark the children that are directly touched by changes, and
-   // move those that are after the changes.
--  for (let i = 0, baseOffset = oldOffset; i < mapping.maps.length; i++) {
--    let moved = 0
-+  let ranges: {from: number, to: number, delta: number}[] = []
-+  for (let i = mapping.from, baseOffset = oldOffset; i < mapping.to; i++) {
-+    let moved = 0, first = Infinity, last = -Infinity
-     mapping.maps[i].forEach((oldStart: number, oldEnd: number, newStart: number, newEnd: number) => {
-+      // The preserved gap between replacements can change parent.
-+      first = Math.min(first, oldStart)
-+      last = newEnd
-       let dSize = (newEnd - newStart) - (oldEnd - oldStart)
-       for (let i = 0; i < children.length; i += 3) {
-         let end = children[i + 1] as number
--        if (end < 0 || oldStart > end + baseOffset - moved) continue
-+        if (end < 0 || first >= end + baseOffset) continue
-         let start = (children[i] as number) + baseOffset - moved
--        if (oldEnd >= start) {
--          children[i + 1] = oldStart <= start ? -2 : -1
-+        if (oldEnd > start) {
-+          children[i + 1] = first <= start ? -2 : -1
-         } else if (oldStart >= baseOffset && dSize) {
-           ;(children[i] as number) += dSize
-           ;(children[i + 1] as number) += dSize
-@@ -595,7 +598,13 @@ function mapChildren(
+@@ -613,27 +609,30 @@
+   oldOffset: number,
+   cx: MapContext
+ ) {
+-  let children = oldChildren.slice(), rs = cx.composed.ranges
++  let children = oldChildren.slice(), {mapping, ranges} = cx
+ 
+-  // Mark the children that are directly touched by changes, and move
+-  // those that are after the changes. Setting the end position to -1
+-  // means a child has changes in it, but doesn't have changes
+-  // crossing its boundaries. -2 means the boundaries are changed, and
+-  // we need to rebuild the decoration tree for that node.
+-  for (let i = 0; i < children.length; i += 3) {
+-    let start = children[i] as number, end = children[i + 1] as number
+-    let startPos = start + oldOffset, endPos = end + oldOffset
+-    for (let j = 0; j < rs.length;) {
+-      let from = rs[j++], del = rs[j++], ins = rs[j++], to = from + del
+-      if (from > endPos) break
+-      if (to >= startPos) {
+-        end = Math.min(end, from <= startPos ? -2 : -1)
+-      } else if (from >= oldOffset && ins != del) {
+-        start += ins - del
+-        if (end > -1) end += ins - del
++  // Mark touched children and shift untouched siblings. A step's
++  // output end minus its total size change gives its input end.
++  let baseOffset = oldOffset
++  for (let i = 0; i < ranges.length; i++) {
++    let {step, from, to, delta} = ranges[i]
++    for (let i = 0; i < children.length; i += 3) {
++      let end = children[i + 1] as number
++      if (end < 0 || from >= end + baseOffset) continue
++      let start = (children[i] as number) + baseOffset
++      if (to - delta > start) {
++        children[i + 1] = from <= start ? -2 : -1
++      } else if (from >= baseOffset && delta) {
++        ;(children[i] as number) += delta
++        ;(children[i + 1] as number) += delta
        }
-       moved += dSize
-     })
--    baseOffset = mapping.maps[i].map(baseOffset, -1)
-+    if (first <= last) ranges.push({from: first, to: last, delta: moved})
+     }
+-    children[i] = start; children[i + 1] = end
 +    // A mirror may recover a deleted opening token later. Until then
 +    // there is no stable origin for the children's relative positions.
-+    let next = mapping.maps[i].mapResult(baseOffset, -1)
++    let next = step.mapResult(baseOffset, -1)
 +    if (next.deleted)
 +      for (let j = 1; j < children.length; j += 3) children[j] = -2
 +    baseOffset = next.pos
    }
-
+ 
    // Find the child nodes that still correspond to a single node,
-@@ -607,18 +616,18 @@ function mapChildren(
+@@ -645,18 +644,18 @@
        children[i + 1] = -1
        continue
      }
--    let from = mapping.map((oldChildren[i] as number) + oldOffset), fromLocal = from - offset
+-    let from = cx.mapping.map((oldChildren[i] as number) + oldOffset), fromLocal = from - offset
 -    if (fromLocal < 0 || fromLocal >= node.content.size) {
 +    let start = mapping.mapResult((oldChildren[i] as number) + oldOffset), fromLocal = start.pos - offset
 +    if (start.deleted || fromLocal < 0 || fromLocal >= node.content.size) {
@@ -1532,27 +1554,27 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
        continue
      }
      // Must read oldChildren because children was tagged with -1
--    let to = mapping.map((oldChildren[i + 1] as number) + oldOffset, -1), toLocal = to - offset
+-    let to = cx.mapping.map((oldChildren[i + 1] as number) + oldOffset, -1), toLocal = to - offset
 +    let end = mapping.mapResult((oldChildren[i + 1] as number) + oldOffset, -1), toLocal = end.pos - offset
      let {index, offset: childOffset} = node.content.findIndex(fromLocal)
      let childNode = node.maybeChild(index)
 -    if (childNode && childOffset == fromLocal && childOffset + childNode.nodeSize == toLocal) {
 +    if (!end.deleted && childNode && childOffset == fromLocal && childOffset + childNode.nodeSize == toLocal) {
        let mapped = (children[i + 2] as DecorationSet)
--                     .mapInner(mapping, childNode, from + 1, (oldChildren[i] as number) + oldOffset + 1, options)
-+                     .mapInner(mapping, childNode, start.pos + 1, (oldChildren[i] as number) + oldOffset + 1, options)
+-                     .mapInner(childNode, from + 1, (oldChildren[i] as number) + oldOffset + 1, cx)
++                     .mapInner(childNode, start.pos + 1, (oldChildren[i] as number) + oldOffset + 1, cx)
        if (mapped != empty) {
          children[i] = fromLocal
          children[i + 1] = toLocal
-@@ -632,24 +641,29 @@ function mapChildren(
+@@ -670,24 +669,29 @@
      }
    }
-
+ 
 -  // Remaining children must be collected and rebuilt into the appropriate structure
 -  if (mustRebuild) {
--    let decorations = mapAndGatherRemainingDecorations(children, oldChildren, newLocal, mapping,
--                                                       offset, oldOffset, options)
--    let built = buildTree(decorations, node, 0, options)
+-    let decorations = mapAndGatherRemainingDecorations(children, oldChildren, newLocal,
+-                                                       offset, oldOffset, cx)
+-    let built = buildTree(decorations, node, 0, cx)
 -    newLocal = built.local as Decoration[]
 -    for (let i = 0; i < children.length; i += 3) if ((children[i + 1] as number) < 0) {
 -      children.splice(i, 3)
@@ -1579,17 +1601,17 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
 +    newLocal[kept++] = span
    }
 +  newLocal.length = kept
-
+ 
 -  return new DecorationSet(newLocal.sort(byPos), children)
 +  // Reinsert the gathered decorations alongside the children we kept.
 +  if (mustRebuild)
-+    mapAndGatherRemainingDecorations(children, oldChildren, pending, mapping, offset, oldOffset, options)
++    mapAndGatherRemainingDecorations(children, oldChildren, pending, offset, oldOffset, cx)
 +  let base = newLocal.length || children.length ? new DecorationSet(newLocal.sort(byPos), children) : empty
-+  return pending.length ? buildTree(pending.sort(byPos), node, 0, options, base) : base
++  return pending.length ? buildTree(pending.sort(byPos), node, 0, cx, base) : base
  }
-
+ 
  function moveSpans(spans: Decoration[], offset: number) {
-@@ -681,64 +695,134 @@ function mapAndGatherRemainingDecorations(
+@@ -718,67 +722,134 @@
      for (let i = 0; i < set.children.length; i += 3)
        gather(set.children[i + 2] as DecorationSet, set.children[i] as number + oldOffset + 1)
    }
@@ -1609,7 +1631,7 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
 +  }
 +  children.length = kept
  }
-
+ 
 -function takeSpansForNode(spans: (Decoration | null)[], node: Node, offset: number): Decoration[] | null {
 -  if (node.isLeaf) return null
 -  let end = offset + node.nodeSize, found = null
@@ -1643,7 +1665,7 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
    }
 -  return found
  }
-
+ 
 -function withoutNulls<T>(array: readonly (T | null)[]): T[] {
 -  let result: T[] = []
 -  for (let i = 0; i < array.length; i++)
@@ -1660,7 +1682,7 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
 +  }
 +  return keys
  }
-
+ 
 -// Build up a tree that corresponds to a set of decorations. `offset`
 -// is a base offset that should be subtracted from the `from` and `to`
 -// positions in the spans (so that we don't have to allocate new spans
@@ -1736,15 +1758,18 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
 +    return false
    })
 -  let locals = moveSpans(hasNulls ? withoutNulls(spans) : spans, -offset).sort(byPos)
--  for (let i = 0; i < locals.length; i++) if (!locals[i].type.valid(node, locals[i])) {
--    if (options.onRemove) options.onRemove(locals[i].spec)
--    locals.splice(i--, 1)
+-  if (locals.length) {
+-    let cur = new FragmentCursor(node.content)
+-    for (let i = 0; i < locals.length; i++) if (!locals[i].type.valid(node, locals[i], cur)) {
+-      if (options.onRemove) options.onRemove(locals[i].spec)
+-      locals.splice(i--, 1)
+-    }
 -  }
 -  return locals.length || children.length ? new DecorationSet(locals, children) : empty
 +  if (children) for (; next < old.length; next++) children.push(old[next])
-+  let local = moveSpans(batch.rest(), -offset), kept = 0, pos = {index: 0, offset: 0}
++  let local = moveSpans(batch.rest(), -offset), kept = 0, cur = new FragmentCursor(node.content)
 +  for (let span of local) {
-+    if (span.type.valid(node, span, pos)) local[kept++] = span
++    if (span.type.valid(node, span, cur)) local[kept++] = span
 +    else if (options.onRemove) options.onRemove(span.spec)
 +  }
 +  local.length = kept
@@ -1752,7 +1777,7 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
 +  if (local.length && base.local.length) local = base.local.concat(local).sort(byPos)
 +  return new DecorationSet(local.length ? local : base.local, children || old, base)
  }
-
+ 
  // Used to sort decorations so that ones with a low start position
  // come first, and within a set with the same start position, those
  // with an smaller end position come first.
@@ -1761,119 +1786,71 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..57a01ba221bb97b3ba1356c17b74e1f9
 +function byPos(a: Decoration, b: Decoration, offset = 0) {
 +  return a.from + offset - b.from || a.to + offset - b.to
  }
-
+ 
  // Scan a sorted array of decorations for partially overlapping spans,
-diff --git a/src/domobserver.ts b/src/domobserver.ts
-index 337240e7c0952b4bc6734bd293c5fd393950bc7a..b57722775b733ce969c90bf1b1a3e63e495544e4 100644
---- a/src/domobserver.ts
-+++ b/src/domobserver.ts
-@@ -116,12 +116,15 @@ export class DOMObserver {
-     this.disconnectSelection()
-   }
- 
-+  // The document the selection listener is on, which is not the view's once the view moves.
-+  selectionDocument: Document | null = null
-+
-   connectSelection() {
--    this.view.dom.ownerDocument.addEventListener("selectionchange", this.onSelectionChange)
-+    (this.selectionDocument = this.view.dom.ownerDocument).addEventListener("selectionchange", this.onSelectionChange)
-   }
- 
-   disconnectSelection() {
--    this.view.dom.ownerDocument.removeEventListener("selectionchange", this.onSelectionChange)
-+    this.selectionDocument?.removeEventListener("selectionchange", this.onSelectionChange)
-   }
- 
-   suppressSelectionUpdates() {
 diff --git a/src/index.ts b/src/index.ts
-index 7d4205736a5533b8c22b2ce9a8ea719f8f52f143..fbe10df67329af410c30b73af15aa1a090b64801 100644
 --- a/src/index.ts
 +++ b/src/index.ts
-@@ -362,6 +362,12 @@ export class EditorView {
+@@ -338,6 +338,7 @@
    /// shadow tree, call this to make it recompute its root.
    updateRoot() {
      this._root = null
-+    // A view moved to another document listens for selection changes there.
-+    let observer = this.domObserver
-+    if (observer.selectionDocument && observer.selectionDocument != this.dom.ownerDocument) {
-+      observer.disconnectSelection()
-+      observer.connectSelection()
-+    }
++    this.domSel.ensureListener()
    }
  
    /// Given a pair of viewport coordinates, return the document
 diff --git a/src/input.ts b/src/input.ts
-index b385cc19d572f49ce00b3335c9a5c9b35da3fab5..e990d2b26a58b8eacff67ad86ee8568f8a1b5546 100644
 --- a/src/input.ts
 +++ b/src/input.ts
-@@ -47,8 +47,9 @@ export function initInput(view: EditorView) {
-   for (let event in handlers) {
-     let handler = handlers[event]
-     view.dom.addEventListener(event, view.input.eventHandlers[event] = (event: Event) => {
--      if (eventBelongsToView(view, event) && !runCustomHandler(view, event) &&
--          (view.editable || !(event.type in editHandlers)))
-+      if (!eventBelongsToView(view, event)) return
-+      if (readsSelection(view, event)) view.domObserver.flush()
-+      if (!runCustomHandler(view, event) && (view.editable || !(event.type in editHandlers)))
+@@ -63,6 +63,10 @@
+           (event.type == "keydown" || event.type == "beforeinput") &&
+           (event as KeyboardEvent).isComposing === false)
+         leaveComposition(view, true)
++      // Clipboard and beforeinput handlers may run before selectionchange.
++      if (type == "copy" || type == "cut" || type == "paste" ||
++          type == "beforeinput" && !view.composing && !(event as InputEvent).isComposing)
++        view.domObserver.flush()
+       if (!runCustomHandler(view, event) && (view.editable || !(event.type in editHandlers)))
          handler(view, event)
      }, passiveHandlers[event] ? {passive: true} : undefined)
-   }
-@@ -60,6 +61,18 @@ export function initInput(view: EditorView) {
-   ensureListeners(view)
- }
+@@ -385,6 +389,7 @@
  
-+// A key, an input, a copy, a cut or a paste acts on the selection, and the browser may have moved
-+// it without its selectionchange event having arrived yet: a key pressed right after native
-+// navigation. Read the DOM selection first, as that event would have.
-+function readsSelection(view: EditorView, event: Event) {
-+  switch (event.type) {
-+    case "keydown": return !view.composing && !(event as KeyboardEvent).isComposing && (event as KeyboardEvent).keyCode != 229
-+    case "beforeinput": return !view.composing && !(event as InputEvent).isComposing
-+    case "copy": case "cut": case "paste": return true
-+    default: return false
-+  }
-+}
-+
- function setSelectionOrigin(view: EditorView, origin: string) {
-   view.input.lastSelectionOrigin = origin
-   view.input.lastSelectionTime = Date.now()
-@@ -285,7 +298,9 @@ handlers.mousedown = (view, _event) => {
-   if (now - view.input.lastClick.time < 500 && isNear(event, view.input.lastClick) && !event[selectNodeModifier] &&
-       view.input.lastClick.button == event.button) {
-     if (view.input.lastClick.type == "singleClick") type = "doubleClick"
--    else if (view.input.lastClick.type == "doubleClick") type = "tripleClick"
-+    else if (view.input.lastClick.type == "doubleClick" || view.input.lastClick.type == "tripleClick") type = "tripleClick"
-+  } else if (event.button == 0 && !event[selectNodeModifier] && event.detail >= 3) {
-+    type = "tripleClick"
-   }
-   view.input.lastClick = {time: now, x: event.clientX, y: event.clientY, type, button: event.button}
+ class MouseDown {
+   startDoc: Node
++  startSelection: Selection
+   // If, on normal click, we should try to select a node
+   selectNode: boolean
+   // True if this is a shift selection
+@@ -411,6 +416,7 @@
+     readonly type: string // single/double/tripleClick
+   ) {
+     this.startDoc = view.state.doc
++    this.startSelection = view.state.selection
+     this.selectNode = !!event[selectNodeModifier]
+     this.extend = event.shiftKey
  
-@@ -300,6 +315,8 @@ handlers.mousedown = (view, _event) => {
+@@ -495,7 +501,15 @@
+ 
+     let handled = false
+     if (!this.didMove) handled = this.maybeRunHandler(pos, event)
+-    if (!handled && this.lastPos < 0) this.select(pos)
++    if (!handled && this.lastPos < 0 && !event.defaultPrevented) {
++      // A press in selected text leaves the browser free to start a drag.
++      // It can also finish a new selection before selectionchange arrives.
++      if (this.mightDrag === true) {
++        setSelectionOrigin(this.view, "pointer")
++        this.view.domObserver.flush()
++      }
++      if (this.view.state.selection.eq(this.startSelection)) this.select(pos)
++    }
      event.preventDefault()
-   } else {
-     setSelectionOrigin(view, "pointer")
-+    // The browser selects the word or the paragraph itself. Read what it selected at release.
-+    view.root.addEventListener("mouseup", () => view.domObserver.flush(), {once: true})
-   }
- }
- 
-@@ -324,6 +341,9 @@ abstract class MouseDown {
-     this.view.root.removeEventListener("mouseup", this.up as any)
-     this.view.root.removeEventListener("mousemove", this.move as any)
-     if (this.view.input.mouseDown == this) this.view.input.mouseDown = null
-+    // The selection a press and a drag made is read at their release, not when its
-+    // selectionchange arrives, which can be after the next event.
-+    this.view.domObserver.flush()
    }
  
-   delaySelUpdate() { return false }
-@@ -840,6 +860,9 @@ handlers.focus = view => {
-     view.domObserver.start()
-     view.focused = true
-     setTimeout(() => {
-+      // Native navigation can finish before its queued selectionchange event. Read that
-+      // pending selection before deciding whether focus needs a DOM restoration.
-+      if (view.docView && view.hasFocus()) view.domObserver.flush()
-       if (view.docView && view.hasFocus() && !view.domObserver.currentSelection.eq(view.domSelectionRange()))
-         selectionToDOM(view)
-     }, 20)
+@@ -961,6 +975,7 @@
+       setTimeout(() => {
+         let curSel = view.domSel.readRange()
+         if (curSel && startSel.eq(curSel)) view.domSel.sync()
++        else if (view.docView && view.hasFocus()) view.domObserver.flush()
+       }, 20)
+     }
+   }

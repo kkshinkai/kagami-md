@@ -69,14 +69,12 @@ export function hasPending(node: Node): boolean {
   return node.content.content.some(piece => piece.marks.some(mark => pendingMarks.has(mark.type)));
 }
 
-/** An imported lazy line remains a paragraph until its writing unit is repaired. */
-export function lazyField(position: ResolvedPos, parser: Parser, bindings: Bindings): boolean {
+/** Read a possible imported continuation before settling it as newly typed block syntax. */
+export function readContinuation(position: ResolvedPos, parser: Parser, bindings: Bindings): Transduction | null {
   const node = position.parent;
   if (
     node.type !== node.type.schema.nodes.paragraph || position.depth < 2 ||
     !fieldSource(node).includes('\n') || hasPending(node)
-  ) return false;
-  const result = readField(position, parser, bindings);
-  return result.kind === 'pending' &&
-    (result.pending.type === 'pendingSetextUnderline' || result.pending.type === 'pendingTable');
+  ) return null;
+  return readField(position, parser, bindings);
 }

@@ -9,7 +9,7 @@ import type { Node, ResolvedPos } from 'prosemirror-model';
 import { type EditorState, Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import type { Mapping } from 'prosemirror-transform';
 import { BindingLabels, type BindingSet } from '../parse/bindings.js';
-import { fieldOptions, fieldSource, hasPending, lazyField, readField, splitDestinationSpace } from '../parse/field.js';
+import { fieldOptions, fieldSource, hasPending, readContinuation, readField, splitDestinationSpace } from '../parse/field.js';
 import { correctCallout } from '../schema/callout.js';
 import { correctFrontmatter, normalizeFrontmatterSelection } from '../schema/frontmatter.js';
 import { correctHTML } from '../schema/html.js';
@@ -24,7 +24,7 @@ import { composing, compositionCommit, compositionState, focusKey } from './inpu
 import { normalizationKey } from './normalization.js';
 import { getParser } from './parser.js';
 import { pretense } from './pretense.js';
-import { conditional, refreshDefinitionMeaning, replaceParagraph, rereadDefinition } from './settlement.js';
+import { conditional, replaceParagraph, rereadDefinition } from './settlement.js';
 import { correctTrailingWhitespace } from './trailingwhitespace.js';
 
 /** Fields waiting for a settled reading, also marking transactions produced by that reading. */
@@ -49,18 +49,16 @@ export function correction(): Plugin {
       let settled = false;
       let fields = new CorrectionFields(transactions, before, state, tr);
       for (;;) {
-        if (!replay) {
-          correctFrontmatter(tr, fields, before);
-          settled = correctTrailingWhitespace(tr, fields, state) || settled;
-        }
-        new PhrasingCorrection(transactions, before, state, tr, fields).apply();
-        if (!replay) correctHTML(tr, fields, state);
+        correctFrontmatter(tr, fields, before);
+        if (!replay) settled = correctTrailingWhitespace(tr, fields, state) || settled;
+        new PhrasingCorrection(replay, before, state, tr, fields).apply();
+        correctHTML(tr, fields, state);
         const start = tr.steps.length;
         const doc = tr.doc;
         pretense(tr, fields);
-        new BindingCorrection(transactions, before, state, tr, fields).apply();
+        new BindingCorrection(before, state, tr, fields).apply();
         correctList(tr, fields);
-        if (!replay) correctCallout(tr, fields);
+        correctCallout(tr, fields);
         if (tr.steps.length === start) break;
         fields = fields.next(doc, start);
       }
@@ -255,22 +253,19 @@ class PhrasingCorrection {
   readonly mapping: Mapping;
   readonly inverse: Mapping;
   readonly parser: Parser;
-  readonly replay: boolean;
   readonly released: boolean;
   readonly blur: boolean;
   readonly updates: PhrasingUpdate[] = [];
 
-  constructor(readonly transactions: readonly Transaction[], readonly before: EditorState, readonly state: EditorState, readonly tr: Transaction, readonly fields: CorrectionFields) {
+  constructor(readonly replay: boolean, readonly before: EditorState, readonly state: EditorState, readonly tr: Transaction, readonly fields: CorrectionFields) {
     this.doc = tr.doc;
     this.outputStart = fields.output.current.maps.length;
     this.mapping = fields.mapping;
     this.inverse = this.mapping.invert();
     this.parser = getParser(state);
-    this.replay = restoringHistory(transactions);
     const pointer = normalizationKey.getState(state);
     this.released = !pointer?.isPointerActive && !pointer?.isPointerSelecting;
     this.blur = !tr.getMeta(focusKey) && !!focusKey.getState(state)?.blurPending;
-    if (this.replay) this.tr.setMeta('addToHistory', false);
   }
 
   apply(): Transaction | null {
@@ -278,7 +273,7 @@ class PhrasingCorrection {
     if (!positions.length && !this.blur) return null;
     const previousBindings = BindingState.get(this.before);
     // Frame readings can consume several edited phrasings, so normalize every input first.
-    if (!this.replay) this.normalize(positions);
+    this.normalize(positions);
     const definitions = this.definitions(positions, previousBindings);
     const current = BindingState.after(BindingState.get(this.state), this.tr);
     for (const position of positions) {
@@ -327,14 +322,11 @@ class PhrasingCorrection {
     }
     for (const position of [...frames].sort((a, b) => b - a)) {
       const at = this.output.map(position, 1);
-      if (this.replay) refreshDefinitionMeaning(this.tr, at);
+      const update = rereadDefinition(this.tr, at, this.parser, bindings, this.blur);
+      if (update) this.updates.push(update);
       else {
-        const update = rereadDefinition(this.tr, at, this.parser, bindings, this.blur);
-        if (update) this.updates.push(update);
-        else {
-          const frame = this.tr.doc.nodeAt(at)!;
-          this.updates.push({ bindings, completed: completedPhrasing(this.tr.doc, at, at + frame.nodeSize) });
-        }
+        const frame = this.tr.doc.nodeAt(at)!;
+        this.updates.push({ bindings, completed: completedPhrasing(this.tr.doc, at, at + frame.nodeSize) });
       }
     }
     return fields;
@@ -355,7 +347,7 @@ class PhrasingCorrection {
       const field = this.tr.doc.resolve(at + 1);
       update(this.tr, field.before(field.depth - 1), { identifier: result.identifier });
     }
-    if (this.replay || !conditional(this.tr, at, result, this.parser, bindings)) {
+    if (!conditional(this.tr, at, result, this.parser, bindings)) {
       setContent(this.tr, at, result.frontier, text, result.references);
     }
   }
@@ -368,7 +360,8 @@ class PhrasingCorrection {
     const node = tr.doc.nodeAt(at);
     if (!node || !node.type.isInGroup('field')) return;
     const before = this.before.doc.resolve(this.inverse.map(position + 1, 1));
-    if (this.replay && samePhrasing(before, tr.doc.resolve(at + 1))) {
+    const current = tr.doc.resolve(at + 1);
+    if (this.replay && samePhrasing(before, current)) {
       restoreMarks(tr, at, before.parent);
       BindingState.record(tr, at, BindingState.get(this.before).references(before.before()));
       return;
@@ -376,14 +369,20 @@ class PhrasingCorrection {
     const text = fieldSource(node);
     const paragraph = node.type === tr.doc.type.schema.nodes.paragraph;
     const waits = !this.released || !this.blur && activePending(tr.selection, at, text);
-    const lazy = paragraph && lazyField(before, this.parser, previousBindings);
-    const settle = paragraph && !this.replay && !waits && !lazy;
-    const reading = readField(tr.doc.resolve(at + 1), this.parser, bindings, settle);
+    // A restored paragraph can have been absent before the transaction. Check its own
+    // continuation and reuse that reading unless a pending marker must now settle.
+    const continuation = paragraph && (this.replay
+      ? readContinuation(current, this.parser, bindings)
+      : readContinuation(before, this.parser, previousBindings));
+    const lazy = continuation && continuation.kind === 'pending' &&
+      (continuation.pending.type === 'pendingSetextUnderline' || continuation.pending.type === 'pendingTable');
+    const settle = paragraph && !waits && !lazy;
+    const reading = this.replay && continuation && (!settle || continuation.kind !== 'pending')
+      ? continuation : readField(current, this.parser, bindings, settle);
     const start = tr.mapping.maps.length;
     let environment = bindings;
     switch (reading.kind) {
       case 'blocks': {
-        if (this.replay) return;
         const trailingBreak = before.parent.isTextblock && text.endsWith('\n') &&
           text.slice(0, -1) === fieldSource(before.parent);
         replaceParagraph(tr, at, node, text, reading.blocks, trailingBreak);
@@ -392,11 +391,11 @@ class PhrasingCorrection {
       }
       case 'pending':
       case 'inline': {
-        if (reading.kind === 'pending' && (this.replay || lazy)) {
+        if (reading.kind === 'pending' && lazy) {
           BindingState.record(tr, at, reading.references);
           return;
         }
-        const converted = this.replay ? null : conditional(tr, at, reading, this.parser, bindings);
+        const converted = conditional(tr, at, reading, this.parser, bindings);
         if (converted) {
           this.updates.push(converted);
           return;
@@ -447,7 +446,7 @@ class BindingCorrection {
   readonly completed = new Set<Node>();
   readonly doc: Node;
 
-  constructor(readonly transactions: readonly Transaction[], readonly before: EditorState, readonly state: EditorState, readonly tr: Transaction, readonly fields: CorrectionFields) {
+  constructor(before: EditorState, state: EditorState, readonly tr: Transaction, readonly fields: CorrectionFields) {
     this.doc = tr.doc;
     this.parser = getParser(state);
     this.bindings = BindingState.after(BindingState.get(state), tr);
@@ -458,7 +457,6 @@ class BindingCorrection {
         ...update,
         changed: update.bindings.changed(this.bindings),
       });
-    if (restoringHistory(transactions)) this.tr.setMeta('addToHistory', false);
   }
 
   apply(): Transaction | null {

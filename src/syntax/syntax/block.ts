@@ -286,7 +286,7 @@ export abstract class TextBlockSyntax extends LeafBlockSyntax {
   children: Array<InlineSyntax> = [];
 
   get frontier(): Frontier {
-    return linearize(this.children);
+    return linearize(this.children, this instanceof ParagraphSyntax);
   }
 
   protected override childNodes(): ReadonlyArray<InlineSyntax> {

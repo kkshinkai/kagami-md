@@ -23,29 +23,30 @@ import type { Frontier, FrontierPiece } from '../syntax/frontier.js';
  *
  * @param children
  *   Content of the field.
+ * @param paragraph
+ *   Whether the field keeps paragraph line ends as editable source.
  * @returns
  *   Its frontier.
  */
-export function linearize(children: ReadonlyArray<Syntax>): Frontier {
+export function linearize(children: ReadonlyArray<Syntax>, paragraph = false): Frontier {
   const pieces: Frontier = [];
   const result: Frontier = [];
   let index = -1;
 
   for (const child of children) appendNode(child, [], pieces);
 
-  // Layout beside a line ending is not field text. Code/math padding is
-  // part of the written construct, even when it stands beside a line ending.
+  // Omit runs of layout beside a line ending.
   while (++index < pieces.length) {
     const piece = pieces[index];
 
-    if (!isLayout(piece)) {
+    if (!isLayout(piece, paragraph)) {
       result.push(piece);
       continue;
     }
 
     const start = index;
     const before = pieces[start - 1];
-    while (index + 1 < pieces.length && isLayout(pieces[index + 1])) index++;
+    while (index + 1 < pieces.length && isLayout(pieces[index + 1], paragraph)) index++;
     const after = pieces[index + 1];
 
     if (!(before && isLineEnding(before)) && !(after && isLineEnding(after))) {
@@ -73,12 +74,13 @@ function appendNode(node: Syntax, ancestors: Array<Syntax>, pieces: Frontier): v
   for (const child of node.getChildren()) appendNode(child, nodes, pieces);
 }
 
-/** Layout trivia, as opposed to a code/math padding part. */
-function isLayout(piece: FrontierPiece): boolean {
+/** Paragraph line ends and code/math padding are editable even beside a line ending. */
+function isLayout(piece: FrontierPiece, paragraph: boolean): boolean {
   const tail = piece.nodes[piece.nodes.length - 1];
   return (
     piece.tag === 'Trivia' &&
     !isLineEnding(piece) &&
+    !(paragraph && tail?.type === 'trailingWhitespace') &&
     tail?.type !== 'codeSpanPadding' &&
     tail?.type !== 'inlineMathPadding'
   );

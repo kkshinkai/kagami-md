@@ -161,8 +161,8 @@ export function rereadDefinition(tr: Transaction, position: number, parser: Pars
   return { bindings: bindings.withBlocks(reading.blocks), completed: completedPhrasing(tr.doc, changed.map(position, -1), changed.map(position + node.nodeSize, 1), retained) };
 }
 
-/** Replay restores the frame, while its current marked strings determine its meaning. */
-export function refreshDefinitionMeaning(tr: Transaction, position: number): void {
+/** Read the meaning of an intact definition from its current fields. */
+function refreshDefinitionMeaning(tr: Transaction, position: number): void {
   const node = tr.doc.nodeAt(position)!;
   const identifier: string = node.attrs.identifier;
   const types = node.type.schema.nodes;
