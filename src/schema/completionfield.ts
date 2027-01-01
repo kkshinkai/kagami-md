@@ -6,18 +6,31 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MarkType, ResolvedPos } from 'prosemirror-model';
-import { type EditorState, TextSelection } from 'prosemirror-state';
+import { type EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import { fieldSource } from '../parse/field.js';
 import { walkInline } from '../parse/inline.js';
+import { isYAMLStringValue } from '../parse/scalar.js';
 import { BindingState } from '../state/bindings.js';
-import { getParser } from '../state/parser.js';
-import { DelimitedSyntax, type Phrasing, Syntax } from '../syntax/index.js';
+import { MarkRun } from '../state/markrun.js';
+import { getParser, readYAMLReference, recordYAMLReference } from '../state/parser.js';
+import { DelimitedSyntax, type Phrasing, type Syntax, type YAMLScalarSyntax } from '../syntax/index.js';
 import { pendingMarks, schema } from '../types/schema.js';
 
 interface Occurrence {
   readonly type: MarkType | null;
   readonly start: number;
-  end: number;
+  readonly end: number;
+}
+
+interface Reading {
+  readonly syntax: readonly Syntax[];
+  readonly reference: YAMLScalarSyntax.Reference | null;
+}
+
+interface Replacement {
+  readonly source: string;
+  readonly syntax: readonly Syntax[];
+  apply(): Transaction;
 }
 
 const transparent = new Set([
@@ -33,7 +46,7 @@ export class CompletionField {
   readonly start: number;
   readonly end: number;
   readonly caret: number;
-  readonly mode: Phrasing;
+  readonly mode: Phrasing | 'yamlScalar';
   readonly tokens: readonly Occurrence[];
   private parsed: readonly Syntax[] | null = null;
 
@@ -42,7 +55,8 @@ export class CompletionField {
     this.start = head.start();
     this.end = head.end();
     this.caret = head.parentOffset;
-    if (head.parent.type === schema.nodes.tableParagraph) this.mode = 'tableCell';
+    if (head.parent.type === schema.nodes.yamlScalar) this.mode = 'yamlScalar';
+    else if (head.parent.type === schema.nodes.tableParagraph) this.mode = 'tableCell';
     else if (head.parent.type === schema.nodes.heading) {
       this.mode = head.parent.attrs.form === 'atx' ? 'atxHeading' : 'setextHeading';
     } else this.mode = 'paragraph';
@@ -53,8 +67,9 @@ export class CompletionField {
     const selection = state.selection;
     if (!(selection instanceof TextSelection) || !selection.empty) return null;
     const type = selection.$head.parent.type;
-    if (type !== schema.nodes.paragraph && type !== schema.nodes.heading && type !== schema.nodes.tableParagraph)
-      return null;
+    if (type === schema.nodes.yamlScalar) {
+      if (!getParser(state).frontmatterReference || !isYAMLStringValue(selection.$head)) return null;
+    } else if (type !== schema.nodes.paragraph && type !== schema.nodes.heading && type !== schema.nodes.tableParagraph) return null;
     const field = new CompletionField(state, selection.$head);
     if (field.tokens.some(token => token.type && pendingMarks.has(token.type) && field.caret >= token.start))
       return null;
@@ -62,7 +77,7 @@ export class CompletionField {
   }
 
   get syntax(): readonly Syntax[] {
-    return this.parsed ??= this.parse(this.source);
+    return this.parsed ??= this.parse(this.source).syntax;
   }
 
   /** A prompt cannot cross a line or start at an escaped marker. */
@@ -74,56 +89,54 @@ export class CompletionField {
   }
 
   /** A replacement is checked in the same field and parser mode as its prompt. */
-  parse(source: string, firstInBlockQuote = false): readonly Syntax[] {
-    const analysis = getParser(this.state).transduce(source, {
+  parse(source: string, firstInBlockQuote = false): Reading {
+    const parser = getParser(this.state);
+    if (this.mode === 'yamlScalar') {
+      const reference = source === this.source
+        ? readYAMLReference(this.state, this.head.parent)
+        : parser.frontmatterReference!(source);
+      return { syntax: reference ? [reference.node] : [], reference };
+    }
+    const analysis = parser.transduce(source, {
       bindings: BindingState.get(this.state),
       phrasing: this.mode,
       firstInListItem: false,
       firstInBlockQuote,
     });
-    if (analysis.kind !== 'inline') return [];
+    if (analysis.kind !== 'inline') return { syntax: [], reference: null };
     const tokens: Syntax[] = [];
     walkInline(analysis.children, node => {
       if (node instanceof DelimitedSyntax) return;
       tokens.push(node);
       return false;
     });
-    return tokens;
+    return { syntax: tokens, reference: null };
   }
 
-  replace(from: number, to: number, value: string): string | null {
+  /** The trigger inspects the proposed reading before committing the exact edit it checked. */
+  replace(from: number, to: number, value: string, firstInBlockQuote = false): Replacement | null {
     if (from < this.start || to > this.end || !value || /[\r\n]/u.test(value)) return null;
-    return this.source.slice(0, from - this.start) + value + this.source.slice(to - this.start);
+    const source = this.source.slice(0, from - this.start) + value + this.source.slice(to - this.start);
+    const { syntax, reference } = this.parse(source, firstInBlockQuote);
+    return {
+      source,
+      syntax,
+      apply: () => {
+        const tr = this.state.tr.insertText(value, from, to);
+        tr.setSelection(TextSelection.create(tr.doc, from + value.length));
+        if (reference) recordYAMLReference(tr, this.head.before(), reference);
+        return tr;
+      },
+    };
   }
 
+  /** Formatting is transparent to completion. Bare delimiters still interrupt a prompt. */
   private readTokens(): Occurrence[] {
-    const occurrences = new Map<MarkType, Map<number, Occurrence>>();
-    const found: Occurrence[] = [];
-    this.head.parent.forEach((piece, start) => {
-      const end = start + piece.nodeSize;
-      const meta = piece.marks.some(mark => mark.type === schema.marks.meta);
-      const marks = piece.marks.filter(mark => mark.type !== schema.marks.meta && !transparent.has(mark.type));
-      if (meta && !marks.length) found.push({ type: null, start, end });
-      for (const mark of marks) {
-        let typed = occurrences.get(mark.type);
-        if (!typed) {
-          typed = new Map();
-          occurrences.set(mark.type, typed);
-        }
-        let occurrence = typed.get(mark.attrs.occurrence);
-        if (!occurrence) {
-          occurrence = { type: mark.type, start, end };
-          typed.set(mark.attrs.occurrence, occurrence);
-          found.push(occurrence);
-        }
-        occurrence.end = end;
-      }
-    });
-    const tokens: Occurrence[] = [];
-    for (const occurrence of found.sort((a, b) => a.start - b.start || b.end - a.end)) {
-      const previous = tokens.at(-1);
-      if (!previous || occurrence.end > previous.end) tokens.push(occurrence);
-    }
-    return tokens;
+    const { meta } = schema.marks;
+    const runs = MarkRun.outer(this.head.parent, (type, piece) =>
+      type === meta
+        ? piece.marks.every(mark => mark.type === meta || transparent.has(mark.type))
+        : !transparent.has(type));
+    return runs.map(({ mark, from, to }) => ({ type: mark.type === meta ? null : mark.type, start: from, end: to }));
   }
 }

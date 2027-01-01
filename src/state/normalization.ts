@@ -5,9 +5,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { MarkType, Node, ResolvedPos } from 'prosemirror-model';
+import type { Node, ResolvedPos } from 'prosemirror-model';
 import { type EditorState, PluginKey, type PluginSpec, type Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import { pendingMarks, schema } from '../types/schema.js';
+import { MarkRun } from './markrun.js';
 
 /** The selection gesture whose original source presentation is still in use. */
 interface NormalizationState {
@@ -30,20 +31,32 @@ export interface NormalizationChange {
 
 export const normalizationKey = new PluginKey<NormalizationState>('selection-normalization');
 
+const idle: NormalizationState = {
+  isPointerActive: false,
+  isPointerSelecting: false,
+  gestureSelection: null,
+  presentationId: 0,
+  modelOwned: false,
+  pointerSelection: false,
+};
+
 /** Preserve a gesture's source endpoints and normalize a completed text selection. The view
  * supplies the selection whose source is presented, including its current formatting policy. */
 export function normalization(editing: (state: EditorState) => TextSelection | null): PluginSpec<NormalizationState> {
   return {
     key: normalizationKey,
     state: {
-      init: () => ({ isPointerActive: false, isPointerSelecting: false, gestureSelection: null, presentationId: 0, modelOwned: false, pointerSelection: false }),
+      init: () => idle,
       apply: (tr, value, before) => mapGesture(tr, value, before, editing),
     },
   };
 }
 
-/** Carry a gesture's initial presentation through edits until the view releases it. */
+/** An edit takes ownership of the selection before its corrections run. */
 function mapGesture(tr: Transaction, value: NormalizationState, before: EditorState, editing: (state: EditorState) => TextSelection | null): NormalizationState {
+  if ((value.isPointerActive || value.isPointerSelecting) && tr.docChanged && !tr.getMeta('appendedTransaction')) {
+    return { ...idle, presentationId: value.presentationId };
+  }
   const change = tr.getMeta(normalizationKey) as NormalizationChange | undefined;
   const active = change?.isPointerActive ?? value.isPointerActive;
   // PM now prevents the browser default even for ordinary text drags. Its pointer
@@ -106,7 +119,7 @@ export function revealing(editing: TextSelection | null): Revealing {
     if (!end.parent.isTextblock) continue;
     let field = fields.get(end.parent);
     if (!field) {
-      field = new Constituents(end.parent).read();
+      field = readConstituents(end.parent);
       fields.set(end.parent, field);
     }
     constituents.push(...constituentsAt(field, end));
@@ -120,78 +133,27 @@ export function isRevealed(revealed: Revealing, construct: Extent): boolean {
     revealed.constituents.some(value => value.from <= construct.from && construct.to <= value.to);
 }
 
-interface Occurrence extends Extent {
-  to: number;
-  sound: boolean;
-}
-
-interface Piece extends Extent {
-  readonly meta: boolean;
-}
-
-/** Marked pieces give live extents while native composition moves text. Containment,
- * rather than mark order, identifies the outermost constructs. */
-class Constituents {
-  readonly occurrences = new Map<MarkType, Map<number, Occurrence>>();
-  readonly pieces: Piece[] = [];
-
-  constructor(field: Node) {
-    field.forEach((piece, from) => {
-      const to = from + piece.nodeSize;
-      this.pieces.push({ from, to, meta: piece.marks.some(mark => mark.type.spec.meta === true) });
-      for (const mark of piece.marks) {
-        if (
-          mark.type === schema.marks.meta || mark.type === schema.marks.softLineBreak ||
-          mark.type === schema.marks.hardLineBreak || mark.type === schema.marks.atxClosingSequence ||
-          pendingMarks.has(mark.type)
-        ) continue;
-        this.add(mark.type, mark.attrs.occurrence, from, to);
-      }
-    });
-  }
-
-  add(type: MarkType, id: number, from: number, to: number): void {
-    let occurrences = this.occurrences.get(type);
-    if (!occurrences) this.occurrences.set(type, occurrences = new Map());
-    const previous = occurrences.get(id);
-    if (!previous) occurrences.set(id, { from, to, sound: true });
-    else {
-      previous.sound &&= previous.to === from;
-      previous.to = to;
-    }
-  }
-
-  read(): Constituent[] {
-    const occurrences = [...this.occurrences.values()].flatMap(values => [...values.values()]);
-    const outer: Occurrence[] = [];
-    for (const value of occurrences.sort((a, b) => a.from - b.from || b.to - a.to)) {
-      const previous = outer.at(-1);
-      if (!previous || value.to > previous.to) outer.push(value);
-    }
-    const result: Constituent[] = [];
-    let firstPiece = 0;
-    for (const value of outer) {
-      if (!value.sound) continue;
-      while (firstPiece < this.pieces.length && this.pieces[firstPiece].to <= value.from) firstPiece++;
-      result.push(this.constituent(value, firstPiece));
-    }
-    return result;
-  }
-
-  constituent(value: Occurrence, firstPiece: number): Constituent {
+/** A selection reveals whole outer runs, including every nested mark. The
+ * marked pieces give live extents even while composition moves text. */
+function readConstituents(field: Node): Constituent[] {
+  const marks = schema.marks;
+  const runs = MarkRun.outer(field, type =>
+    type !== marks.meta && type !== marks.softLineBreak && type !== marks.hardLineBreak &&
+    type !== marks.atxClosingSequence && !pendingMarks.has(type));
+  return runs.map(run => {
     const meta: Extent[] = [];
     let bodyFrom: number | null = null;
     let bodyTo = 0;
-    for (let index = firstPiece; index < this.pieces.length && this.pieces[index].from < value.to; index++) {
-      const piece = this.pieces[index];
-      if (piece.meta) meta.push({ from: piece.from, to: piece.to });
+    run.forEach((piece, from) => {
+      const to = from + piece.nodeSize;
+      if (piece.marks.some(mark => mark.type.spec.meta === true)) meta.push({ from, to });
       else {
-        bodyFrom ??= piece.from;
-        bodyTo = piece.to;
+        bodyFrom ??= from;
+        bodyTo = to;
       }
-    }
-    return { from: value.from, to: value.to, meta, body: bodyFrom === null ? null : { from: bodyFrom, to: bodyTo } };
-  }
+    });
+    return { from: run.from, to: run.to, meta, body: bodyFrom === null ? null : { from: bodyFrom, to: bodyTo } };
+  });
 }
 
 /** The constituents a position is in or at the edge of, in document positions. */
@@ -220,7 +182,7 @@ function normalizeEndpoint(cursor: ResolvedPos, end: boolean, shown: Revealing):
   // An end that is at the edge of a constituent's body, with the constituent's markers
   // concealed beside it, is at the edge of the constituent as far as the user can see. An
   // image has no body: it is meta throughout, and an end is not moved over it.
-  const constituent = constituentsAt(new Constituents(cursor.parent).read(), cursor).find(value => value.body !== null && value.meta.length > 0 && cursor.pos === (end ? value.body.to : value.body.from));
+  const constituent = constituentsAt(readConstituents(cursor.parent), cursor).find(value => value.body !== null && value.meta.length > 0 && cursor.pos === (end ? value.body.to : value.body.from));
   if (!constituent) return cursor.pos;
   // When the constituent was revealed at pointerdown, the user could deliberately select the
   // body without its markers. Keep those exact ends. This asks what revealing asks.

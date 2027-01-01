@@ -17,6 +17,8 @@ export function selection(): Plugin {
   const pointer = new PointerSelection();
   return new Plugin({
     ...normalization(sourceEditingSelection),
+    // PM's mousemove listener stays on the root until mouseup, even after typing ends the gesture.
+    filterTransaction: tr => tr.docChanged || !tr.getMeta('pointer') || !pointer.interrupted,
     props: {
       // Once a structured selection takes over, its decorations alone describe the selected
       // content. Publish that ownership synchronously, independently of the delayed DOM range.
@@ -107,6 +109,11 @@ class PointerSelection {
   pendingRelease: number | undefined;
 
   window!: Window & typeof globalThis;
+
+  /** The button is still down, but an edit has already ended this selection. */
+  get interrupted(): boolean {
+    return !!this.session && !normalizationKey.getState(this.view.state)!.isPointerActive;
+  }
 
   attach(view: EditorView): this {
     this.view = view;
@@ -206,7 +213,7 @@ class PointerSelection {
 
   dragSelection(event: MouseEvent): void {
     const session = this.session;
-    if (!session || session.dragStarted) return;
+    if (!session || session.dragStarted || this.interrupted) return;
     const moved = (event.buttons & 1) !== 0 &&
       (Math.abs(event.clientX - session.startX) >= 4 || Math.abs(event.clientY - session.startY) >= 4);
     if (!moved && this.view.state.selection.empty) return;
@@ -253,7 +260,7 @@ class PointerSelection {
   finish(event: MouseEvent, session: PointerSession): void {
     const view = this.view;
     if (view.isDestroyed || this.session !== session) return;
-    const cancelled = event.type === 'pointercancel';
+    const cancelled = event.type === 'pointercancel' || this.interrupted;
     const nativeOwner = event.type === 'mouseup' ? session.nativeMouseSelection : !cancelled;
     const pointer = normalizationKey.getState(view.state);
     const textRelease = !cancelled && !pointer?.modelOwned &&
@@ -284,7 +291,7 @@ class PointerSelection {
   dragStart = (event: DragEvent): void => {
     const session = this.session;
     if (
-      !session || event.defaultPrevented || !event.dataTransfer ||
+      !session || this.interrupted || event.defaultPrevented || !event.dataTransfer ||
       !(event.target instanceof this.window.Node) || !this.view.dom.contains(event.target)
     ) return;
     // Window bubble follows PM's dragstart serialization and selection ownership. Keep

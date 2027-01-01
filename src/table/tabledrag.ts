@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
+import { cloneForDrag } from '../editor/dragimage.js';
 import { moveTableColumn, moveTableRow } from './table.js';
 import type { TableHandles } from './tablehandles.js';
 import type { TableView } from './tableview.js';
@@ -157,7 +158,7 @@ export class TableDrag {
     preview.inert = true;
     preview.style.width = `${row ? table.width : rect.width}px`;
     preview.style.height = `${row ? rect.height : table.height}px`;
-    const clone = this.owner.table.cloneNode(true) as HTMLTableElement;
+    const clone = cloneForDrag(this.owner.table);
     clone.removeAttribute('id');
     for (const element of clone.querySelectorAll('[id]')) element.removeAttribute('id');
     for (const element of clone.querySelectorAll('[contenteditable]')) element.removeAttribute('contenteditable');

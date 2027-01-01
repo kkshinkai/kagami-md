@@ -7,13 +7,16 @@
 
 import type { Node } from 'prosemirror-model';
 import { type EditorState, Plugin, PluginKey, type StateField, TextSelection, type Transaction } from 'prosemirror-state';
-import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
+import type { Mapping } from 'prosemirror-transform';
+import { Decoration, type DecorationSet, type EditorView } from 'prosemirror-view';
 import { keepsFormattedSourceRendered } from '../schema/format.js';
+import { Source } from '../source/index.js';
 import { focusKey } from '../state/input.js';
 import { type Extent, normalizationKey, type Revealing, revealing } from '../state/normalization.js';
 import { schema } from '../types/schema.js';
-import { decorateBlocks, updateBlockDecorations } from './decoration.js';
+import { decorateBlocks, redrawBlocks, updateBlockDecorations } from './decoration.js';
 import type { DOMNode } from './dom.js';
+import { renderedSourceInteraction } from './renderedsource.js';
 
 /** A meta character: one that belongs to how something is written, not to what it says. */
 export const META = 'md-meta';
@@ -43,10 +46,13 @@ const revealKey = new PluginKey<SourcePresentation>('inline-presentation');
 
 /** Reveal source around the text selection, retaining the painted geometry during a gesture. */
 export function reveal(): Plugin<SourcePresentation> {
+  const interaction = renderedSourceInteraction();
   return new Plugin({
     key: revealKey,
+    view: interaction.view,
     state: revealState(drawSource),
     props: {
+      handleDOMEvents: { mousedown: interaction.mousedown },
       decorations(state) { return revealKey.getState(state)?.decorations ?? null; },
     },
   });
@@ -68,7 +74,7 @@ export type RevealRefresh = (
 
 /** All source presentations share the pointer controller's gesture identity. Rendered
  * content follows document edits while these visibility decorations retain their origin. */
-export function revealState(draw: RevealDraw, refresh: RevealRefresh = endpoints): StateField<SourcePresentation> {
+export function revealState(draw: RevealDraw, refresh: RevealRefresh = endpoints, timing: 'transaction' | 'settled' = 'transaction'): StateField<SourcePresentation> {
   return {
     init(_config, state) {
       const selection = sourceEditingSelection(state);
@@ -77,21 +83,25 @@ export function revealState(draw: RevealDraw, refresh: RevealRefresh = endpoints
       return { current, decorations: current, selection, gesture: null };
     },
     apply(transaction, value, before, state) {
+      if (timing === 'settled' && !Source.get(state).settled) return value;
+      const edit = timing === 'settled' ? Source.settlement(transaction) : undefined;
+      const mapping = edit?.mapping ?? transaction.mapping;
       const selection = sourceEditingSelection(state);
       const visible = revealing(selection);
-      const current = updateBlockDecorations(
-        value.current,
-        transaction,
-        (node, position) => draw(node, position, state, selection, visible),
-        refreshRanges(before, state, selection, transaction, refresh),
-      );
-      let gesture = value.gesture?.map(transaction) ?? null;
+      const paint: decorateBlocks.Draw = (node, position) => draw(node, position, state, selection, visible);
       const pointer = normalizationKey.getState(state);
-      if (!pointer?.isPointerActive && !pointer?.isPointerSelecting) {
+      const active = pointer?.isPointerActive || pointer?.isPointerSelecting;
+      const mappedSelection = edit || active ? mapRange(value.selection, mapping) : null;
+      // A remote edit can move both endpoints without changing which source is visible.
+      const unchanged = edit && mappedSelection?.from === selection?.from && mappedSelection?.to === selection?.to;
+      const current = edit
+        ? redrawBlocks(value.current, state.doc, edit, paint, unchanged ? [] : refresh(mappedSelection, selection))
+        : updateBlockDecorations(value.current, transaction, paint, refreshRanges(before, state, selection, transaction, refresh));
+      let gesture = value.gesture?.map(mapping, state.doc) ?? null;
+      if (!active) {
         return { current, decorations: current, selection, gesture };
       }
-      const mapped = value.decorations.map(transaction.mapping, transaction.doc);
-      const mappedSelection = mapRange(value.selection, transaction);
+      const mapped = value.decorations.map(mapping, state.doc);
       if (pointer.presentationId && gesture?.id !== pointer.presentationId) {
         gesture = new Gesture(pointer.presentationId, mapped, mappedSelection);
       }
@@ -112,14 +122,15 @@ class Gesture {
     readonly selection: decorateBlocks.Range | null,
   ) {}
 
-  map(transaction: Transaction): Gesture {
-    return new Gesture(this.id, this.origin.map(transaction.mapping, transaction.doc), mapRange(this.selection, transaction));
+  map(mapping: Mapping, doc: Node): Gesture {
+    return new Gesture(this.id, this.origin.map(mapping, doc), mapRange(this.selection, mapping));
   }
 }
 
-function mapRange(range: decorateBlocks.Range | null, transaction: Transaction): decorateBlocks.Range | null {
+/** Map both selection edges outward so inserted text remains in the affected field. */
+export function mapRange(range: decorateBlocks.Range | null, mapping: Mapping): decorateBlocks.Range | null {
   if (!range) return null;
-  return { from: transaction.mapping.map(range.from, -1), to: transaction.mapping.map(range.to, 1) };
+  return { from: mapping.map(range.from, -1), to: mapping.map(range.to, 1) };
 }
 
 function refreshRanges(
@@ -132,7 +143,7 @@ function refreshRanges(
   const old = sourceEditingSelection(before);
   const same = old === selection || old !== null && selection !== null && old.eq(selection);
   if (same && focusKey.getState(before) === focusKey.getState(state)) return [];
-  return refresh(mapRange(old, transaction), selection);
+  return refresh(mapRange(old, transaction.mapping), selection);
 }
 
 function endpoints(before: decorateBlocks.Range | null, after: decorateBlocks.Range | null): decorateBlocks.Range[] {
@@ -143,6 +154,17 @@ function endpoints(before: decorateBlocks.Range | null, after: decorateBlocks.Ra
     if (range.to !== range.from) result.push({ from: range.to, to: range.to });
   }
   return result;
+}
+
+/** Block source is visible throughout a selected range; only its changed coverage is redrawn. */
+export function selectedBlocks(before: decorateBlocks.Range | null, after: decorateBlocks.Range | null): readonly decorateBlocks.Range[] {
+  if (!before) return after ? [after] : [];
+  if (!after) return [before];
+  if (before.to < after.from || after.to < before.from) return [before, after];
+  return [
+    { from: Math.min(before.from, after.from), to: Math.max(before.from, after.from) },
+    { from: Math.min(before.to, after.to), to: Math.max(before.to, after.to) },
+  ];
 }
 
 /** Structural selections and explicit rendered formatting have no source-editing endpoints. */

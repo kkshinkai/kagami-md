@@ -15,15 +15,52 @@ import { markdownLineEnding } from '../../kernel/utils/character/index.js';
 import { codes, types } from '../../kernel/utils/symbol/index.js';
 import { tablePipeEscape } from '../shared/table-pipe-escape.js';
 
-export const codeText: Construct = {
-  name: 'codeText',
-  previous,
-  resolve: resolveCodeText,
-  tokenize: tokenizeCodeText,
-};
+// The two spans share code's literal data, table escapes and padding rules.
+// The opening and closing runs may use different characters.
+const code = {
+  type: types.codeText,
+  marker: codes.graveAccent,
+  closing: codes.graveAccent,
+  sequence: types.codeTextSequence,
+  data: types.codeTextData,
+  padding: types.codeTextPadding,
+} as const;
+
+const expression = {
+  type: 'expressionText',
+  marker: codes.leftCurlyBrace,
+  closing: codes.rightCurlyBrace,
+  sequence: 'expressionTextSequence',
+  data: 'expressionTextData',
+  padding: 'expressionTextPadding',
+} as const;
+
+type Span = typeof code | typeof expression;
+
+export const codeText = literalSpan(code);
+export const expressionText = literalSpan(expression);
+
+/** A maximal opening run can close only at a maximal run of the same length. */
+function literalSpan(span: Span): Construct {
+  return {
+    name: span.type,
+    previous(code) {
+      return (
+        code !== span.marker ||
+        this.events[this.events.length - 1][1].type === types.characterEscape
+      );
+    },
+    resolve(events) {
+      return resolveSpan(events, span);
+    },
+    tokenize(effects, ok, nok) {
+      return tokenizeSpan.call(this, effects, ok, nok, span);
+    },
+  };
+}
 
 // To do: next major: don’t resolve, like `markdown-rs`.
-function resolveCodeText(events: Array<Event>): Array<Event> {
+function resolveSpan(events: Array<Event>, span: Span): Array<Event> {
   let tailExitIndex = events.length - 4;
   let headEnterIndex = 3;
   let index: number;
@@ -43,10 +80,10 @@ function resolveCodeText(events: Array<Event>): Array<Event> {
 
     // And we have data.
     while (++index < tailExitIndex) {
-      if (events[index][1].type === types.codeTextData) {
+      if (events[index][1].type === span.data) {
         // Then we have padding.
-        events[headEnterIndex][1].type = types.codeTextPadding;
-        events[tailExitIndex][1].type = types.codeTextPadding;
+        events[headEnterIndex][1].type = span.padding;
+        events[tailExitIndex][1].type = span.padding;
         headEnterIndex += 2;
         tailExitIndex -= 2;
         break;
@@ -64,7 +101,7 @@ function resolveCodeText(events: Array<Event>): Array<Event> {
         enter = index;
       }
     } else if (index === tailExitIndex || bounds(events[index][1].type)) {
-      events[enter][1].type = types.codeTextData;
+      events[enter][1].type = span.data;
 
       if (index !== enter + 2) {
         events[enter][1].end = events[index - 1][1].end;
@@ -85,19 +122,14 @@ function bounds(type: string): boolean {
   return type === types.lineEnding || type === types.linePrefix || type === 'codeTextTableEscape';
 }
 
-function previous(this: TokenizeContext, code: Code): boolean {
-  // If there is a previous code, there will always be a tail.
-  return (
-    code !== codes.graveAccent ||
-    this.events[this.events.length - 1][1].type === types.characterEscape
-  );
-}
-
-function tokenizeCodeText(this: TokenizeContext, effects: Effects, ok: State, nok: State): State {
+function tokenizeSpan(this: TokenizeContext, effects: Effects, ok: State, nok: State, span: Span): State {
   const self = this;
   let sizeOpen = 0;
   let size: number;
   let token: Token;
+  // Kagami: a failed expression has already seen every later right-brace run.
+  const closers = span === expression ? self._expressionClosers : undefined;
+  let last: Map<number, number> | undefined;
   // Kagami: backslashes just before, in a table cell, to tell the table's from the code's.
   let backslashes = 0;
 
@@ -114,10 +146,9 @@ function tokenizeCodeText(this: TokenizeContext, effects: Effects, ok: State, no
    * ```
    */
   function start(code: Code): State | undefined {
-    assert(code === codes.graveAccent, 'expected `` ` ``');
-    assert(previous.call(self, self.previous), 'expected correct previous');
-    effects.enter(types.codeText);
-    effects.enter(types.codeTextSequence);
+    assert(code === span.marker, 'expected opening delimiter');
+    effects.enter(span.type);
+    effects.enter(span.sequence);
     return sequenceOpen(code);
   }
 
@@ -130,13 +161,17 @@ function tokenizeCodeText(this: TokenizeContext, effects: Effects, ok: State, no
    * ```
    */
   function sequenceOpen(code: Code): State | undefined {
-    if (code === codes.graveAccent) {
+    if (code === span.marker) {
       effects.consume(code);
       sizeOpen++;
       return sequenceOpen;
     }
 
-    effects.exit(types.codeTextSequence);
+    if (closers && (closers.get(sizeOpen) ?? -1) < self.now().offset) {
+      return nok(code);
+    }
+
+    effects.exit(span.sequence);
     return between(code);
   }
 
@@ -151,6 +186,7 @@ function tokenizeCodeText(this: TokenizeContext, effects: Effects, ok: State, no
   function between(code: Code): State | undefined {
     // EOF.
     if (code === codes.eof) {
+      if (span === expression) self._expressionClosers = last ?? new Map();
       return nok(code);
     }
 
@@ -165,8 +201,8 @@ function tokenizeCodeText(this: TokenizeContext, effects: Effects, ok: State, no
     }
 
     // Closing fence? Could also be data.
-    if (code === codes.graveAccent) {
-      token = effects.enter(types.codeTextSequence);
+    if (code === span.closing) {
+      token = effects.enter(span.sequence);
       size = 0;
       return sequenceClose(code);
     }
@@ -196,7 +232,7 @@ function tokenizeCodeText(this: TokenizeContext, effects: Effects, ok: State, no
    * ```
    */
   function dataStart(code: Code): State | undefined {
-    effects.enter(types.codeTextData);
+    effects.enter(span.data);
     return data(code);
   }
 
@@ -212,10 +248,10 @@ function tokenizeCodeText(this: TokenizeContext, effects: Effects, ok: State, no
     if (
       code === codes.eof ||
       code === codes.space ||
-      code === codes.graveAccent ||
+      code === span.closing ||
       markdownLineEnding(code)
     ) {
-      effects.exit(types.codeTextData);
+      effects.exit(span.data);
       return between(code);
     }
 
@@ -250,7 +286,7 @@ function tokenizeCodeText(this: TokenizeContext, effects: Effects, ok: State, no
    * ```
    */
   function dataEnd(code: Code): State | undefined {
-    effects.exit(types.codeTextData);
+    effects.exit(span.data);
     return tableEscape(code);
   }
 
@@ -280,7 +316,7 @@ function tokenizeCodeText(this: TokenizeContext, effects: Effects, ok: State, no
    */
   function sequenceClose(code: Code): State | undefined {
     // More.
-    if (code === codes.graveAccent) {
+    if (code === span.closing) {
       effects.consume(code);
       size++;
       return sequenceClose;
@@ -288,13 +324,17 @@ function tokenizeCodeText(this: TokenizeContext, effects: Effects, ok: State, no
 
     // Done!
     if (size === sizeOpen) {
-      effects.exit(types.codeTextSequence);
-      effects.exit(types.codeText);
+      effects.exit(span.sequence);
+      effects.exit(span.type);
       return ok(code);
     }
 
-    // More or less accents: mark as data.
-    token.type = types.codeTextData;
+    // A different number of closing characters: mark as data.
+    if (span === expression && !closers) {
+      last ??= new Map();
+      last.set(size, token.start.offset);
+    }
+    token.type = span.data;
     return data(code);
   }
 }
@@ -305,6 +345,10 @@ export const text = {
 
 declare module '../../types/index.js' {
   interface TokenTypeMap {
+    expressionText: 'expressionText';
+    expressionTextSequence: 'expressionTextSequence';
+    expressionTextData: 'expressionTextData';
+    expressionTextPadding: 'expressionTextPadding';
     codeTextTableEscape: 'codeTextTableEscape';
   }
 }

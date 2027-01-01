@@ -49,9 +49,11 @@ export type DelimiterTokenKind =
   | 'codeFence'
   | 'delimiterRun'
   | 'dollarString'
+  | 'braceString'
   | 'emojiName'
   | 'equalsSign'
   | 'exclamationMark'
+  | 'expressionFence'
   | 'footnoteOpeningMarker'
   | 'hardLineBreakMarker'
   | 'imageSizeHeight'
@@ -82,6 +84,7 @@ export type TriviaTokenKind =
   | 'codeSpanPadding'
   | 'imageSizeWhitespace'
   | 'inlineMathPadding'
+  | 'inlineExpressionPadding'
   | 'paragraphIndentation'
   | 'resourceWhitespace'
   | 'tablePipeEscape'
@@ -91,6 +94,7 @@ export type TriviaTokenKind =
   | 'calloutDeclarationWhitespace'
   | 'codeFenceWhitespace'
   | 'mathFenceWhitespace'
+  | 'expressionFenceWhitespace'
   | 'blockQuoteWhitespace'
   | 'tableCellWhitespace';
 
@@ -379,6 +383,33 @@ export class InlineMathSyntax extends InlineSyntax {
 
   override accept<R>(visitor: SyntaxVisitor<R>): R {
     return visitor.visitInlineMath(this);
+  }
+}
+
+/** A literal host expression with its authored delimiters and normalized body. */
+export class InlineExpressionSyntax extends InlineSyntax {
+  readonly type = 'inlineExpression' as const;
+  openingBraces!: DelimiterTokenSyntax<'braceString'>;
+  children: Array<RawStringSegmentSyntax> = [];
+  closingBraces!: DelimiterTokenSyntax<'braceString'>;
+
+  /** The source: its line endings made spaces, its stripped spaces gone. */
+  source = '';
+
+  protected override childNodes(): ReadonlyArray<Syntax> {
+    return [this.openingBraces, ...this.children, this.closingBraces];
+  }
+
+  override get firstChild(): Syntax | null {
+    return this.openingBraces;
+  }
+
+  override get lastChild(): Syntax | null {
+    return this.closingBraces;
+  }
+
+  override accept<R>(visitor: SyntaxVisitor<R>): R {
+    return visitor.visitInlineExpression(this);
   }
 }
 
@@ -1283,6 +1314,28 @@ export class PendingMathFenceSyntax extends PendingSyntax {
 
   override accept<R>(visitor: SyntaxVisitor<R>): R {
     return visitor.visitPendingMathFence(this);
+  }
+}
+
+export class PendingExpressionFenceSyntax extends PendingSyntax {
+  readonly type = 'pendingExpressionFence' as const;
+  fence!: DelimiterTokenSyntax<'expressionFence'>;
+  separators: Array<TriviaTokenSyntax<'expressionFenceWhitespace'>> = [];
+
+  protected override childNodes(): ReadonlyArray<Syntax> {
+    return [this.fence, ...this.separators];
+  }
+
+  override get firstChild(): Syntax | null {
+    return this.fence;
+  }
+
+  override get lastChild(): Syntax | null {
+    return this.separators[this.separators.length - 1] ?? this.fence;
+  }
+
+  override accept<R>(visitor: SyntaxVisitor<R>): R {
+    return visitor.visitPendingExpressionFence(this);
   }
 }
 

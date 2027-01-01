@@ -7,7 +7,7 @@
 
 import type { EditorView } from 'prosemirror-view';
 import { canRunCommand } from '../state/input.js';
-import { type BlockRange, blockRangeForHandle, BlockSelection } from '../state/selection.js';
+import { type BlockRange, blockRangeForHandle, BlockSelection, selectableBlocks, selectedBlocks } from '../state/selection.js';
 import type { BlockLayout, HandleLane, RenderedBlock } from './blockdrag.js';
 import { localScale, positionOverlay, unionRects } from './coords.js';
 import type { DOMNode } from './dom.js';
@@ -86,7 +86,15 @@ export class BlockHandle {
     const bounds = this.view.dom.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return this.hide();
     const scale = localScale(this.host);
-    const blocks = this.layout.measure();
+    // Resolve the row once, including both sides of a block boundary. At the gutter
+    // take the document's row at the same height and use the actual x for its lanes.
+    const leftInRow = event.clientX >= bounds.left && event.clientX < bounds.right
+      ? event.clientX : (bounds.left + bounds.right) / 2;
+    const hit = this.view.posAtCoords({ left: leftInRow, top: event.clientY });
+    if (!hit) return this.hide();
+    const doc = this.view.state.doc;
+    const row = { from: Math.max(0, hit.pos - 1), to: Math.min(doc.content.size, hit.pos + 1) };
+    const blocks = this.layout.measure(selectableBlocks(doc, row));
     const lanes = this.layout.lanes(blocks, scale.x);
     const lane = this.layout.atPoint(lanes, event.clientX, event.clientY);
     const left = Math.min(...lanes.map(item => item.left));
@@ -101,7 +109,7 @@ export class BlockHandle {
       this.over = false;
       this.stopAnimation();
     }
-    this.paint(blocks);
+    this.paint();
     if (changed) {
       void this.dom.offsetHeight;
       this.dom.dataset.animate = 'true';
@@ -111,12 +119,12 @@ export class BlockHandle {
   private paint(measured?: RenderedBlock[]) {
     if (!this.lane) return;
     const { block, center, left, right } = this.lane;
-    const source = this.source()!;
-    const members = (measured ?? this.layout.measure()).filter(block =>
-      block.from >= source.from &&
-      block.to <= source.to
-    );
-    const rect = unionRects(members.map(block => block.rect));
+    if (!measured) {
+      const source = this.source()!;
+      measured = source.from === block.from && source.to === block.to
+        ? [block] : this.layout.measure(selectedBlocks(this.view.state.doc, source));
+    }
+    const rect = unionRects(measured.map(member => member.rect));
     const scale = localScale(this.host);
     // The resolved source may extend coverage only when this owner is one of its frontier
     // members. Its horizontal identity remains the hovered block's own lane.
@@ -182,8 +190,12 @@ export class BlockHandle {
   /** Keep the same owner across layout changes, but never retain its old coordinates. */
   refresh() {
     if (!this.lane) return;
-    const blocks = this.layout.measure();
     const from = this.lane.block.from;
+    const node = from < this.view.state.doc.content.size ? this.view.state.doc.nodeAt(from) : null;
+    if (!node || !node.isBlock) return this.hide();
+    const owner = { from, to: from + node.nodeSize };
+    const source = this.lockedSource ?? blockRangeForHandle(this.view.state.doc, this.view.state.selection, owner);
+    const blocks = this.layout.measure(selectedBlocks(this.view.state.doc, source));
     this.lane = this.layout.lanes(blocks, localScale(this.host).x).find(lane => lane.block.from === from);
     if (this.lane) this.paint(blocks);
     else this.dom.hidden = true;

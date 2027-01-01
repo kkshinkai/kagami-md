@@ -35,6 +35,8 @@ const search = /[\0\t\n\r]/g;
 export interface PreprocessOptions {
   atDocumentStart?: boolean;
   column?: number;
+  /** A decoded YAML string already contains the characters of the value. */
+  preserveNUL?: boolean;
 }
 
 /**
@@ -118,7 +120,7 @@ export function preprocess(options: PreprocessOptions = {}): Preprocessor {
 
         switch (code) {
           case codes.nul: {
-            chunks.push(codes.replacementCharacter);
+            chunks.push(options.preserveNUL ? '\0' : codes.replacementCharacter);
             column++;
 
             break;

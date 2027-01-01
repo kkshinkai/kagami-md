@@ -18,19 +18,21 @@
 // are grammars for blocks and grammars for the text of one field, and one grammar that reads
 // blocks and text together.
 
-import type { ConstructRecord, Extension, FullNormalizedExtension } from '../types/index.js';
+import type { Extension, FullNormalizedExtension } from '../types/index.js';
 import { combineExtensions } from '../kernel/utils/combine-extensions/index.js';
 
 import * as definition from './content-initial/definition.js';
 import * as blockQuote from './document/block-quote.js';
 import * as list from './document/list.js';
 import * as codeIndented from './flow-initial/code-indented.js';
+import { codes } from '../kernel/utils/symbol/index.js';
 import * as codeFenced from './flow/code-fenced.js';
 import * as frontmatter from './flow/frontmatter.js';
 import * as calloutHead from './flow/callout-head.js';
 import * as gfmTable from './flow/gfm-table.js';
 import * as headingATX from './flow/heading-atx.js';
 import * as htmlFlow from './flow/html-flow.js';
+import * as expressionFlow from './flow/expression-flow.js';
 import * as mathFlow from './flow/math-flow.js';
 import * as setextUnderline from './flow/setext-underline.js';
 import * as thematicBreak from './flow/thematic-break.js';
@@ -108,10 +110,6 @@ const paragraphFlow: Extension[] = [
 
 const flow: Extension[] = [...paragraphFlow, { flow: gfmTable.flow }];
 
-// A table recognizes its head and delimiter together. The paragraph query asks the other
-// flow constructs about the current line, and the table construct about the following line.
-export const paragraphInterruptions: ConstructRecord = grammar(...paragraphFlow).flow;
-
 // Everything above the text of a paragraph.
 const blockLevel: Extension[] = [
   { document: list.document },
@@ -142,6 +140,11 @@ const linesOnly: Extension[] = [
 // Optional inline syntax, combined after a base grammar when enabled. Appending `wikilink`
 // after a base grammar places it in front of the brackets, so it is tried before a link label
 // for `[[` and `![[`.
+/** Optional host expressions use a flow fence and a code-like span in the same dialect. */
+export const expression: Extension = {
+  flow: expressionFlow.flow,
+  text: { [codes.leftCurlyBrace]: codeText.expressionText },
+};
 export const tag: Extension = { text: tagText };
 export const wikilink: Extension = { text: wikilinkText };
 
@@ -218,6 +221,13 @@ export const wholeDocument: FullNormalizedExtension = grammar(...documentStart, 
 
 /** A part of a file read whole, as a document is read after its front matter. */
 export const partOfFile: FullNormalizedExtension = grammar(...fileContent);
+
+// A table recognizes its head and delimiter together. The paragraph query asks the other
+// flow constructs about the current line, and the table construct about the following line.
+export const paragraphInterruptions: FullNormalizedExtension = {
+  ...partOfFile,
+  flow: grammar(...paragraphFlow).flow,
+};
 
 // ZWSP edge mark: A field read as blocks keeps its leading character, and has no edge mark and
 // no indented code.

@@ -7,17 +7,17 @@
 
 import katex from 'katex';
 import type { Node } from 'prosemirror-model';
-import { type Command, type EditorState, Plugin, PluginKey, TextSelection } from 'prosemirror-state';
-import { Decoration, DecorationSet, type ViewMutationRecord } from 'prosemirror-view';
+import { type EditorState, Plugin, PluginKey, type TextSelection } from 'prosemirror-state';
+import { Decoration, type DecorationSet, type ViewMutationRecord } from 'prosemirror-view';
 import { type BlockView, type HandleTarget, registerBlockView } from '../editor/blockview.js';
 import { decorateBlocks, updateBlockDecorations } from '../editor/decoration.js';
 import { PluginDesc } from '../editor/plugin.js';
-import { registerRenderedSource, renderedSourceInteraction } from '../editor/renderedsource.js';
-import { CONCEALED, REVEALED, revealState, type SourcePresentation, standIn } from '../editor/reveal.js';
+import { registerRenderedSource } from '../editor/renderedsource.js';
+import { CONCEALED, REVEALED, revealState, selectedBlocks, type SourcePresentation, standIn } from '../editor/reveal.js';
+import { MarkRun } from '../state/markrun.js';
 import { isRevealed, type Revealing } from '../state/normalization.js';
-import { convert, insert } from '../transform/transform.js';
 
-/** Render TeX beside its editable source and provide math-block editing commands. */
+/** Render TeX beside its editable source. */
 export function math(): PluginDesc[] {
   return [
     PluginDesc.view(mathViews),
@@ -34,11 +34,31 @@ export interface MathFormula {
   readonly value: string;
 }
 
-/** The formula occurrences in a node whose content starts at the given position. */
+/** The formula occurrences in a textblock whose content starts at the given position. */
 export function mathFormulas(node: Node, start: number): MathFormula[] {
-  const result: MathFormula[] = [];
-  readFormulas(node, start, result);
-  return result;
+  if (node.type.spec.code) return [];
+  const { inlineMath, meta } = node.type.schema.marks;
+  return MarkRun.read(node, type => type === inlineMath).map(run => {
+    let delimiter = '';
+    let bodyFrom = run.to;
+    let bodyTo = run.to;
+    run.forEach((piece, offset) => {
+      if (meta!.isInSet(piece.marks)) {
+        if (bodyFrom === run.to) delimiter += piece.text ?? '\n';
+      } else {
+        if (bodyFrom === run.to) bodyFrom = offset;
+        bodyTo = offset + piece.nodeSize;
+      }
+    });
+    return {
+      from: start + run.from,
+      to: start + run.to,
+      bodyFrom: start + bodyFrom,
+      bodyTo: start + bodyTo,
+      delimiter,
+      value: run.mark.attrs.math,
+    };
+  });
 }
 
 /** Create a noneditable preview; untrusted TeX never becomes raw HTML. */
@@ -53,7 +73,6 @@ export function mathPreview(value: string, display: boolean, document: Document)
 /** Present formulas without replacing their source positions in the document. */
 function mathPresentation(): Plugin<MathPresentation> {
   const source = revealState(drawSource, selectedBlocks);
-  const interaction = renderedSourceInteraction();
   return new Plugin({
     key: presentationKey,
     state: {
@@ -83,14 +102,7 @@ function mathPresentation(): Plugin<MathPresentation> {
         return { ...next, previews };
       },
     },
-    view: interaction.view,
-    props: {
-      handleDOMEvents: { mousedown: interaction.mousedown },
-      decorations(state) {
-        const value = presentationKey.getState(state);
-        return value ? value.decorations.add(state.doc, value.previews.find()) : DecorationSet.empty;
-      },
-    },
+    props: { decorations: state => presentationKey.getState(state)?.decorations },
   });
 }
 
@@ -98,6 +110,8 @@ function mathPresentation(): Plugin<MathPresentation> {
 function mathViews(): Plugin {
   return new Plugin({
     props: {
+      // ProseMirror combines the two decoration trees at the parent being drawn.
+      decorations: state => presentationKey.getState(state)?.previews,
       nodeViews: {
         mathBlock(node, view, getPos) {
           return registerBlockView(node, new MathView(node, view.dom.ownerDocument, getPos));
@@ -107,115 +121,11 @@ function mathViews(): Plugin {
   });
 }
 
-/** Insert literal text in one math block. */
-export function insertMathText(text: string): Command {
-  return (state, dispatch) => {
-    if (!inMath(state)) return false;
-    if (dispatch) dispatch(state.tr.insertText(text).scrollIntoView());
-    return true;
-  };
-}
-
-/** Enter adds a line, or leaves an empty last line of a math block. */
-export const enterMath: Command = (state, dispatch, view) => {
-  if (!inMath(state)) return false;
-  const selection = state.selection;
-  const parent = selection.$from.parent;
-  if (
-    selection.empty && selection.$from.parentOffset === parent.content.size &&
-    (!parent.content.size || parent.textContent.endsWith('\n'))
-  ) return exitMath(state, dispatch, view);
-  return insertMathText('\n')(state, dispatch, view);
-};
-
-/** Leave math for a following empty paragraph without consuming authored following text. */
-export const exitMath: Command = (state, dispatch) => {
-  if (!inMath(state)) return false;
-  if (!dispatch) return true;
-  const from = state.selection.$from;
-  const transaction = state.tr;
-  if (from.parent.content.size === 0) {
-    convert(transaction, from.before(), state.schema.nodes.paragraph!, {});
-  } else {
-    if (from.parent.textContent.endsWith('\n')) transaction.insertText('', from.end() - 1, from.end());
-    const after = transaction.mapping.map(from.after());
-    const next = transaction.doc.resolve(after).nodeAfter;
-    if (next?.type !== state.schema.nodes.paragraph || next.content.size) {
-      insert(transaction, after, state.schema.nodes.paragraph!, {});
-    }
-    transaction.setSelection(TextSelection.create(transaction.doc, after + 1));
-  }
-  dispatch(transaction.scrollIntoView());
-  return true;
-};
-
-/** Remove one indentation unit from the current math line. */
-export const dedentMath: Command = (state, dispatch) => {
-  if (!inMath(state)) return false;
-  const from = state.selection.$from;
-  const text = from.parent.textContent;
-  const start = text.slice(0, from.parentOffset).lastIndexOf('\n') + 1;
-  let length = 0;
-  if (text[start] === '\t') length = 1;
-  else if (text[start] === ' ') length = text[start + 1] === ' ' ? 2 : 1;
-  if (length && dispatch) dispatch(state.tr.insertText('', from.start() + start, from.start() + start + length));
-  return true;
-};
-
-interface ReadingFormula {
-  from: number;
-  to: number;
-  bodyFrom: number;
-  bodyTo: number;
-  value: string;
-}
-
 interface MathPresentation extends SourcePresentation {
   readonly previews: DecorationSet;
 }
 
 const presentationKey = new PluginKey<MathPresentation>('math-presentation');
-
-function readFormulas(node: Node, start: number, result: MathFormula[]): void {
-  if (!node.isTextblock) {
-    node.forEach((child, offset) => readFormulas(child, start + offset + 1, result));
-    return;
-  }
-  if (node.type.spec.code) return;
-  const occurrences = new Map<number, ReadingFormula>();
-  const { inlineMath, meta } = node.type.schema.marks;
-  node.forEach((child, offset) => {
-    const mark = inlineMath!.isInSet(child.marks);
-    if (!mark) return;
-    let value = occurrences.get(mark.attrs.occurrence);
-    if (!value) {
-      value = { from: offset, to: offset, bodyFrom: -1, bodyTo: -1, value: mark.attrs.math };
-      occurrences.set(mark.attrs.occurrence, value);
-    }
-    value.to = offset + child.nodeSize;
-    if (meta!.isInSet(child.marks)) return;
-    if (value.bodyFrom < 0) value.bodyFrom = offset;
-    value.bodyTo = offset + child.nodeSize;
-  });
-  for (const value of occurrences.values()) {
-    const bodyFrom = value.bodyFrom < 0 ? value.to : value.bodyFrom;
-    const bodyTo = value.bodyTo < 0 ? bodyFrom : value.bodyTo;
-    result.push({
-      from: start + value.from,
-      to: start + value.to,
-      bodyFrom: start + bodyFrom,
-      bodyTo: start + bodyTo,
-      delimiter: node.textBetween(value.from, bodyFrom, '', '\n'),
-      value: value.value,
-    });
-  }
-}
-
-function inMath(state: EditorState): boolean {
-  const selection = state.selection;
-  return selection instanceof TextSelection && selection.$from.sameParent(selection.$to) &&
-    selection.$from.parent.type === state.schema.nodes.mathBlock;
-}
 
 function render(element: HTMLElement, value: string, displayMode: boolean): void {
   katex.render(value, element, { displayMode, throwOnError: false, trust: false, strict: 'ignore' });
@@ -275,7 +185,7 @@ class MathSource {
       if (this.selection && this.selection.from <= end - 1 && this.selection.to >= position + 1) {
         this.decorations.push(Decoration.node(position, end, { class: 'md-math-editing' }));
       }
-    } else if (node.isTextblock) {
+    } else {
       for (const formula of mathFormulas(node, position + 1)) {
         if (isRevealed(this.visible, formula)) {
           this.decorations.push(Decoration.inline(formula.from, formula.bodyFrom, { class: REVEALED }));
@@ -284,20 +194,8 @@ class MathSource {
           this.decorations.push(Decoration.inline(formula.from, formula.to, { class: CONCEALED }, { concealed: true }));
         }
       }
-    } else {
-      node.forEach((child, offset) => this.read(child, position + offset + 1));
     }
   }
-}
-
-/** Block source is visible throughout a selected range; only its changed coverage is redrawn. */
-function selectedBlocks(before: decorateBlocks.Range | null, after: decorateBlocks.Range | null): readonly decorateBlocks.Range[] {
-  if (!before) return after ? [after] : [];
-  if (!after) return [before];
-  return [
-    { from: Math.min(before.from, after.from), to: Math.max(before.from, after.from) },
-    { from: Math.min(before.to, after.to), to: Math.max(before.to, after.to) },
-  ];
 }
 
 function drawSource(node: Node, position: number, _state: EditorState, selection: TextSelection | null, visible: Revealing): Decoration[] {

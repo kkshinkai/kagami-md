@@ -7,6 +7,7 @@
 
 import { Fragment, type Node, type NodeType, Slice } from 'prosemirror-model';
 import { type Mappable, ReplaceAroundStep, type Transform } from 'prosemirror-transform';
+import { isLiteralField } from '../parse/field.js';
 import { editorSpelling, editorType } from '../parse/tree.js';
 import { BindingState } from '../state/bindings.js';
 import { combine, reshaped } from './classes.js';
@@ -103,7 +104,7 @@ function literalRanges(shapes: readonly Shape[]): Shape.Range[] {
         ranges.push(...literalRanges(shape.children));
         break;
       case 'text':
-        if (shape.type.spec.code || shape.type.spec.marks === '') {
+        if (isLiteralField(shape.type)) {
           for (const piece of shape.text) {
             switch (piece.kind) {
               case 'range':

@@ -5,8 +5,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { Transaction } from 'prosemirror-state';
-import { AddMarkStep, AddNodeMarkStep, AttrStep, Mapping, RemoveMarkStep, RemoveNodeMarkStep, type Step, StepMap } from 'prosemirror-transform';
+import type { Node } from 'prosemirror-model';
+import { type EditorState, PluginKey, type Transaction } from 'prosemirror-state';
+import { AddMarkStep, AddNodeMarkStep, AttrStep, Mapping, RemoveMarkStep, RemoveNodeMarkStep, ReplaceAroundStep, type Step, StepMap } from 'prosemirror-transform';
+
+/** The root transaction and the settlement share the last published state.
+ * Keep it on the transactions, never in a field that would retain the history. */
+export const editStart = new PluginKey('edit-start');
+
+/** A correction can follow a selection change with no document steps. In that
+ * case its immediate predecessor was never shown to the view. */
+export function startState(tr: Transaction, before: EditorState): EditorState {
+  const root: Transaction = tr.getMeta('appendedTransaction') ?? tr;
+  return root.getMeta(editStart) ?? before;
+}
 
 /** A range an edit changed: `from` to `to` in the document before it, `start` to `end` after it. */
 export interface Change {
@@ -20,6 +32,8 @@ export interface Change {
  * These are snapshots, even if the transaction later takes more steps. */
 export interface Changes {
   readonly ranges: readonly Change[];
+  /** Content retained by a replacement, available to readers that depend on its surroundings. */
+  readonly gaps: readonly Change[];
   readonly mapping: Mapping;
   readonly inverse: Mapping;
   /** Map from the document after `step` original steps, including the final document. */
@@ -75,10 +89,20 @@ export function changedRanges(steps: readonly Step[], mapping: Mapping): Changes
   const at = positions.offsets;
   const inverse = moved.invert();
   const found: Change[] = [];
+  const gaps: Change[] = [];
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index]!;
     const back = inverse.slice(moved.maps.length - at[index]!);
     const forward = moved.slice(at[index + 1]!);
+    if (step instanceof ReplaceAroundStep && step.gapFrom < step.gapTo) {
+      const start = step.from + step.insert;
+      gaps.push({
+        from: back.map(step.gapFrom, 1),
+        to: back.map(step.gapTo, -1),
+        start: forward.map(start, 1),
+        end: forward.map(start + step.gapTo - step.gapFrom, -1),
+      });
+    }
     // A range in the documents just before and just after this step, carried to the edit's ends.
     const add = (from: number, to: number, start: number, end: number) => found.push({ from: back.map(from, -1), to: back.map(to, 1), start: forward.map(start, -1), end: forward.map(end, 1) });
     let mapped = false;
@@ -103,7 +127,7 @@ export function changedRanges(steps: readonly Step[], mapping: Mapping): Changes
       merged.push({ ...change });
     }
   }
-  return { ranges: merged, mapping: moved, inverse, mappingFrom: step => moved.slice(at[step]!) };
+  return { ranges: merged, gaps, mapping: moved, inverse, mappingFrom: step => moved.slice(at[step]!) };
 }
 
 /** The ranges a batch of transactions changed, in the document before the first and after the last. */
@@ -115,4 +139,14 @@ export function transactionChangedRanges(transactions: readonly Transaction[]): 
   const mapping = new Mapping();
   for (const transaction of transactions) mapping.appendMapping(transaction.mapping);
   return changedRanges(transactions.flatMap(tr => tr.steps), mapping);
+}
+
+/** Textblocks own their inline syntax. Descend only through containers
+ * intersecting the requested range, stopping before their inline children. */
+export function textblocksBetween(doc: Node, from: number, to: number, visit: (node: Node, pos: number) => void): void {
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isTextblock) return true;
+    visit(node, pos);
+    return false;
+  });
 }

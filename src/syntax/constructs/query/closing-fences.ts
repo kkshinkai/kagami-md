@@ -11,11 +11,16 @@ import { factorySpace } from '../../kernel/factories/space/index.js';
 import { markdownLineEnding } from '../../kernel/utils/character/index.js';
 import { codes, constants, types } from '../../kernel/utils/symbol/index.js';
 
-/** Read each field line using the code and math readers' closing fence states. */
-export function closingFences(marker: '`' | '~' | '$'): InitialConstruct {
+/** Read each field line using the literal block readers' closing fence states. */
+export function closingFences(marker: '`' | '~' | '$' | '}'): InitialConstruct {
   const code = marker.charCodeAt(0);
-  const minimum = marker === '$' ? 2 : constants.codeFencedSequenceSizeMin;
-  const sequenceType = marker === '$' ? 'mathFlowFenceSequence' : types.codeFencedFenceSequence;
+  const minimum = marker === '$' || marker === '}' ? 2 : constants.codeFencedSequenceSizeMin;
+  const sequenceType = {
+    '`': types.codeFencedFenceSequence,
+    '~': types.codeFencedFenceSequence,
+    '$': 'mathFlowFenceSequence',
+    '}': 'expressionFlowFenceSequence',
+  } as const;
   const closingFence: Construct = { partial: true, tokenize: tokenizeClosingFence };
 
   return { tokenize: initializeClosingFences };
@@ -23,7 +28,7 @@ export function closingFences(marker: '`' | '~' | '$'): InitialConstruct {
   function tokenizeClosingFence(effects: Effects, ok: State, nok: State): State {
     return factorySpace(
       effects,
-      factoryClosingFence(effects, ok, nok, code, minimum, sequenceType),
+      factoryClosingFence(effects, ok, nok, code, minimum, sequenceType[marker]),
       types.linePrefix,
       constants.tabSize,
     );

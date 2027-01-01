@@ -23,6 +23,7 @@ import {
   HTMLLineBreakSyntax,
   ImageSyntax,
   InlineMathSyntax,
+  InlineExpressionSyntax,
   LinkSyntax,
   LiteralAutolinkSyntax,
   PendingHTMLBlockSyntax,
@@ -37,23 +38,23 @@ import {
 import { Fragment } from './types.js';
 
 /** Read the semantic text of completed inline children in a compiler buffer. */
-export function toString(value: Syntax | Fragment | ReadonlyArray<Syntax>, source: string): string {
+export function toString(value: Syntax | Fragment | ReadonlyArray<Syntax>, source: string, preserveNUL = false): string {
   if (!(value instanceof Syntax) && !(value instanceof Fragment)) {
-    return value.map((child) => toString(child, source)).join('');
+    return value.map((child) => toString(child, source, preserveNUL)).join('');
   }
-  if (value instanceof Fragment) return toString(value.children, source);
+  if (value instanceof Fragment) return toString(value.children, source, preserveNUL);
   if (value instanceof TextTokenSyntax || value instanceof TriviaTokenSyntax) {
     if (value.type === 'lineEnding') return '\n';
     if (value.type === 'text' || value.type === 'autolinkAddress') {
-      // Kagami: source-backed text has the replacement characters of micromark's
-      // preprocessed chunks when read as a semantic string.
-      return source.slice(value.start, value.end).replace(/\0/g, '\ufffd');
+      // Kagami: source-backed text follows the same NUL policy as the tokenizer.
+      const text = source.slice(value.start, value.end);
+      return preserveNUL ? text : text.replace(/\0/g, '\ufffd');
     }
     return '';
   }
   // Kagami: an autolink's content is its address, without the delimiters or an
   // email destination's `mailto:` prefix.
-  if (value instanceof AutolinkSyntax) return toString(value.address, source);
+  if (value instanceof AutolinkSyntax) return toString(value.address, source, preserveNUL);
   if (value instanceof LiteralAutolinkSyntax || value instanceof TagSyntax) {
     return source.slice(value.start, value.end);
   }
@@ -64,6 +65,7 @@ export function toString(value: Syntax | Fragment | ReadonlyArray<Syntax>, sourc
   if (value instanceof CharacterReferenceSyntax) return value.character;
   if (value instanceof CodeSpanSyntax) return value.code;
   if (value instanceof InlineMathSyntax) return value.math;
+  if (value instanceof InlineExpressionSyntax) return value.source;
   if (value instanceof EmojiShortcodeSyntax) return value.emoji;
   if (value instanceof WikilinkSyntax || value instanceof WikiEmbedSyntax) {
     return value.displayText ?? value.destination;
@@ -79,7 +81,7 @@ export function toString(value: Syntax | Fragment | ReadonlyArray<Syntax>, sourc
     value instanceof HTMLLineBreakSyntax ||
     value instanceof PendingHTMLBlockSyntax
   ) {
-    return toString(value.children, source);
+    return toString(value.children, source, preserveNUL);
   }
   return '';
 }

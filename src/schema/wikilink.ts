@@ -70,6 +70,11 @@ export const wikilinkTriggerSource: TriggerSource<WikilinkPrompt> = {
     const emptyFrame = closing >= 0 && /^[ \t]*$/.test(field.source.slice(queryFrom, closing)) &&
       !field.tokens.some(token => token.end > from && token.start < closing + 2);
     const to = field.start + (emptyFrame ? closing + 2 : field.caret);
+    if (field.mode === 'yamlScalar') {
+      // A proposed page name must be able to occupy this entire value, even before the closing brackets exist.
+      const candidate = field.replace(field.start + queryFrom, to, 'page]]');
+      if (!candidate || !findWikilink(candidate.syntax, from, false)) return null;
+    }
     return { query, from: field.start + from, to, openerLength, embed, alias: null, size: null, tableEscape: '' };
   },
   /** Accept a page choice only when reparsing the same field produces the promised occurrence. */
@@ -81,17 +86,18 @@ export const wikilinkTriggerSource: TriggerSource<WikilinkPrompt> = {
     const alias = prompt.alias === null ? '' : `|${prompt.alias}`;
     const size = prompt.size ?? '';
     const replacement = `${prefix}${value}${prompt.tableEscape}${alias}${size}]]`;
-    const source = field.replace(prompt.from, prompt.to, replacement);
-    if (source === null) return null;
+    const candidate = field.replace(prompt.from, prompt.to, replacement);
+    if (!candidate) return null;
+    const { source, syntax } = candidate;
     const from = prompt.from - field.start;
-    const token = findWikilink(field.parse(source), from, prompt.embed);
+    const token = findWikilink(syntax, from, prompt.embed);
     if (!token || token.end !== from + replacement.length || token.destination !== value) return null;
     const escape = tablePipeEscape(token);
     const valid = Boolean(escape) === Boolean(prompt.tableEscape) &&
       source.slice(token.target.start, escape?.start ?? token.target.end) === value &&
       source.slice(token.openingBrackets.end, token.closingBrackets.start) === replacement.slice(prefix.length, -2) &&
       Boolean(token.aliasDelimiter) === (prompt.alias !== null);
-    return valid ? replacement : null;
+    return valid ? candidate.apply() : null;
   },
   /** Replacement spelling participates in prompt changes even when the visible query stays the same. */
   same: (a, b) => a.embed === b.embed && a.alias === b.alias && a.size === b.size && a.tableEscape === b.tableEscape,

@@ -6,28 +6,29 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { blockEvents, parseEvents } from '../compile/events.js';
-import { inlinePhrasings, partOfFile, phrasingDocument } from '../constructs/bundle.js';
-import type { Token } from '../types/index.js';
+import type { FullNormalizedExtension, Token } from '../types/index.js';
 import type { SourceRange } from './syntax.js';
-import type { Phrasing } from './parse.js';
+import type { Grammars, Phrasing } from './parse.js';
 
 export interface TextRepair extends SourceRange {
   insert: string;
 }
 
-/** Repairs use offsets in the supplied source, so callers can apply them from right to left. */
+/** Repairs use offsets in the supplied source, so callers can apply them from right to left.
+ * @internal */
 export function repairPhrasing(
+  grammars: Grammars,
   text: string,
   phrasing: Phrasing,
   options?: repairPhrasing.Options
 ): Array<TextRepair> {
-  const repairs = characterRepairs(text, lineReplacement(phrasing));
+  const repairs = characterRepairs(text, lineReplacement(phrasing), grammars.inlinePhrasings.paragraph);
   if (phrasing === 'tableCell' && text.includes('|')) {
-    return [...repairs, ...pipeRepairs(applyRepairs(text, repairs), repairs)]
+    return [...repairs, ...pipeRepairs(applyRepairs(text, repairs), repairs, grammars.partOfFile)]
       .sort((left, right) => left.start - right.start);
   }
   if (phrasing === 'paragraph' && options?.escapeBlocks) {
-    return blockRepairs(text, repairs);
+    return blockRepairs(text, repairs, grammars.phrasingDocument);
   }
   return repairs;
 }
@@ -59,8 +60,8 @@ function lineReplacement(phrasing: Phrasing): string | null {
   }
 }
 
-function characterRepairs(text: string, ending: string | null): Array<TextRepair> {
-  const escapes = ending === '<br/>' ? hardBreakStarts(text) : new Map<number, number>();
+function characterRepairs(text: string, ending: string | null, constructs: FullNormalizedExtension): Array<TextRepair> {
+  const escapes = ending === '<br/>' ? hardBreakStarts(text, constructs) : new Map<number, number>();
   const repairs: TextRepair[] = [];
   for (const match of text.matchAll(/\u0000|\r\n|\r|\n/g)) {
     if (match[0] === '\u0000') {
@@ -78,12 +79,12 @@ function characterRepairs(text: string, ending: string | null): Array<TextRepair
 }
 
 /** Only the inline tokenizer distinguishes a hard-break backslash from a literal one. */
-function hardBreakStarts(text: string): Map<number, number> {
+function hardBreakStarts(text: string, constructs: FullNormalizedExtension): Map<number, number> {
   const escapes = new Map<number, number>();
   if (!text.includes('\\') || !/[\r\n]/.test(text)) return escapes;
   const events = parseEvents(text, {
     target: 'editor',
-    extensions: [inlinePhrasings.paragraph],
+    constructs,
     contentType: 'text',
   });
   for (const [kind, token] of events) {
@@ -95,9 +96,9 @@ function hardBreakStarts(text: string): Map<number, number> {
 }
 
 /** The fixed header makes every unescaped pipe a divider, even past its one-column width. */
-function pipeRepairs(text: string, previous: ReadonlyArray<TextRepair>): Array<TextRepair> {
+function pipeRepairs(text: string, previous: ReadonlyArray<TextRepair>, constructs: FullNormalizedExtension): Array<TextRepair> {
   const prefix = '| x |\n| - |\n| ';
-  const events = blockEvents(prefix + text + ' |', { target: 'editor', extensions: [partOfFile] });
+  const events = blockEvents(prefix + text + ' |', { target: 'editor', constructs });
   const repairs: TextRepair[] = [];
   for (const [kind, token] of events) {
     if (kind !== 'enter' || token.type !== 'tableCellDivider') continue;
@@ -110,11 +111,11 @@ function pipeRepairs(text: string, previous: ReadonlyArray<TextRepair>): Array<T
 }
 
 /** Escaping an opening may expose another, so each reading consumes the changed source. */
-function blockRepairs(source: string, initial: ReadonlyArray<TextRepair>): Array<TextRepair> {
+function blockRepairs(source: string, initial: ReadonlyArray<TextRepair>, constructs: FullNormalizedExtension): Array<TextRepair> {
   const repairs = [...initial];
   let text = applyRepairs(source, initial);
   for (;;) {
-    const events = blockEvents(text, { target: 'editor', extensions: [phrasingDocument] });
+    const events = blockEvents(text, { target: 'editor', constructs });
     const opening = events.find(([kind, token]) => kind === 'enter' && blockOpening(token));
     if (!opening) return repairs;
     let offset = opening[1].start.offset;
@@ -135,6 +136,7 @@ function blockOpening(token: Token): boolean {
     case 'atxHeadingSequence':
     case 'codeFencedFenceSequence':
     case 'mathFlowFenceSequence':
+    case 'expressionFlowFenceSequence':
     case 'thematicBreakSequence':
     case 'htmlFlow':
     case 'definitionLabelMarker':

@@ -15,6 +15,7 @@ export const treeAttribute = 'data-kagami-tree';
 /** Blocks whose rendered HTML carries their complete Markdown source. */
 export const annotatedBlockKinds: ReadonlySet<string> = new Set([
   'callout',
+  'expressionBlock',
   'linkReferenceDefinition',
   'footnoteDefinition',
 ]);

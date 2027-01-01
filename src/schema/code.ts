@@ -6,55 +6,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
-import { type Command as PMCommand, type EditorState, NodeSelection, Plugin, PluginKey, type PluginView, TextSelection } from 'prosemirror-state';
+import { type Command as PMCommand, type EditorState, NodeSelection, Plugin, PluginKey, TextSelection } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView, type ViewMutationRecord } from 'prosemirror-view';
-import type { HighlighterCore } from 'shiki/core';
-import { type BlockView, registerBlockView } from '../editor/blockview.js';
-import { type decorateBlocks, updateBlockDecorations } from '../editor/decoration.js';
+import { type BlockView, editableControls, registerBlockView } from '../editor/blockview.js';
+import { decorateBlocks, redrawBlocks } from '../editor/decoration.js';
 import type { DOMNode } from '../editor/dom.js';
 import type { KagamiMD } from '../editor/editor.js';
+import { CodeLanguages, Highlighter, TokenLines } from '../editor/highlight.js';
+import { HighlightView, TokenColors } from '../editor/highlightview.js';
 import { routeHistoryKey } from '../editor/input.js';
 import { PluginDesc } from '../editor/plugin.js';
 import { elementRect, type RegisteredControl, syncControlExpanded, unregisteredControl } from '../editor/widget.js';
 import type { EditorLoc } from '../source/index.js';
+import { changedRanges } from '../state/changes.js';
 import { isolateHistory } from '../state/history.js';
-import { canRunCommand, compositionState } from '../state/input.js';
+import { canRunCommand } from '../state/input.js';
 import { isCodeLanguage } from '../syntax/index.js';
 import { update } from '../transform/transform.js';
 import { schema } from '../types/schema.js';
-
-/** The browser's grammar bundle, loaded one language at a time. */
-const grammars = [
-  { id: 'javascript', label: 'JavaScript', aliases: ['js'], load: () => import('shiki/langs/javascript.mjs') },
-  { id: 'typescript', label: 'TypeScript', aliases: ['ts'], load: () => import('shiki/langs/typescript.mjs') },
-  { id: 'jsx', label: 'JSX', aliases: [], load: () => import('shiki/langs/jsx.mjs') },
-  { id: 'tsx', label: 'TSX', aliases: [], load: () => import('shiki/langs/tsx.mjs') },
-  { id: 'python', label: 'Python', aliases: ['py'], load: () => import('shiki/langs/python.mjs') },
-  { id: 'rust', label: 'Rust', aliases: ['rs'], load: () => import('shiki/langs/rust.mjs') },
-  { id: 'go', label: 'Go', aliases: ['golang'], load: () => import('shiki/langs/go.mjs') },
-  { id: 'java', label: 'Java', aliases: [], load: () => import('shiki/langs/java.mjs') },
-  { id: 'c', label: 'C', aliases: [], load: () => import('shiki/langs/c.mjs') },
-  { id: 'cpp', label: 'C++', aliases: ['c++'], load: () => import('shiki/langs/cpp.mjs') },
-  { id: 'csharp', label: 'C#', aliases: ['cs', 'c#'], load: () => import('shiki/langs/csharp.mjs') },
-  { id: 'swift', label: 'Swift', aliases: [], load: () => import('shiki/langs/swift.mjs') },
-  { id: 'kotlin', label: 'Kotlin', aliases: ['kt'], load: () => import('shiki/langs/kotlin.mjs') },
-  { id: 'ruby', label: 'Ruby', aliases: ['rb'], load: () => import('shiki/langs/ruby.mjs') },
-  { id: 'php', label: 'PHP', aliases: [], load: () => import('shiki/langs/php.mjs') },
-  {
-    id: 'shellscript',
-    label: 'Shell',
-    aliases: ['sh', 'bash', 'shell', 'zsh'],
-    load: () => import('shiki/langs/shellscript.mjs'),
-  },
-  { id: 'html', label: 'HTML', aliases: [], load: () => import('shiki/langs/html.mjs') },
-  { id: 'css', label: 'CSS', aliases: [], load: () => import('shiki/langs/css.mjs') },
-  { id: 'json', label: 'JSON', aliases: [], load: () => import('shiki/langs/json.mjs') },
-  { id: 'jsonc', label: 'JSON with comments', aliases: [], load: () => import('shiki/langs/jsonc.mjs') },
-  { id: 'yaml', label: 'YAML', aliases: ['yml'], load: () => import('shiki/langs/yaml.mjs') },
-  { id: 'toml', label: 'TOML', aliases: [], load: () => import('shiki/langs/toml.mjs') },
-  { id: 'sql', label: 'SQL', aliases: [], load: () => import('shiki/langs/sql.mjs') },
-  { id: 'markdown', label: 'Markdown', aliases: ['md'], load: () => import('shiki/langs/markdown.mjs') },
-];
 
 /** Code bodies, their language label, syntax colors, and isolated indentation edits. */
 export function codeBlock(): PluginDesc[] {
@@ -64,107 +33,129 @@ export function codeBlock(): PluginDesc[] {
   ];
 }
 
-/** One view's lease on syntax highlighting resources. */
-export interface CodeHighlighter {
-  highlight(code: string, language: string | null): Promise<readonly CodeHighlighter.Token[]>;
-  dispose(): void;
-}
-
-export namespace CodeHighlighter {
-  /** A highlighted range, measured in UTF-16 offsets in the code body. */
-  export interface Token {
-    readonly from: number;
-    readonly to: number;
-    readonly style: string;
-  }
-
-  /** Share grammar resources across live editors, releasing them with the last lease. */
-  export function create(): CodeHighlighter {
-    const owner = shared ??= { highlighter: new ShikiHighlighter(), references: 0 };
-    owner.references++;
-    let released = false;
-    return {
-      async highlight(text, language) {
-        if (released) return [];
-        const tokens = await owner.highlighter.highlight(text, language);
-        return released ? [] : tokens;
-      },
-      dispose() {
-        if (released) return;
-        released = true;
-        owner.references--;
-        if (owner.references !== 0) return;
-        owner.highlighter.dispose();
-        if (shared === owner) shared = undefined;
-      },
-    };
-  }
-}
-
-/** Highlighted tokens stored for one code block node. */
-export interface CodeHighlightEntry {
-  readonly node: Node;
-  readonly tokens: readonly CodeHighlighter.Token[];
-}
-
-/** Syntax-highlighting plugin state for the mounted view's code blocks. */
-export interface CodeHighlights {
-  readonly entries: readonly CodeHighlightEntry[];
+/** Only unfinished blocks need an address. Completed colors follow the editor's
+ * mapping. Even an empty result retires the request until the next edit. */
+interface CodeHighlights {
+  readonly pending: DecorationSet;
   readonly decorations: DecorationSet;
 }
 
-/** Completed colors for the mounted view's code blocks. */
+const highlightKey = new PluginKey<CodeHighlights>('code-block');
+
+/** A node decoration tells just its own code view that it needs new colors.
+ * It contributes no attributes to the DOM. */
+function pendingBlock(node: Node, pos: number): Decoration {
+  return Decoration.node(pos, pos + node.nodeSize, {}, { node });
+}
+
+function requestCode(node: Node, pos: number): Decoration[] {
+  return node.type === schema.nodes.codeBlock ? [pendingBlock(node, pos)] : [];
+}
+
+/** An edit invalidates colors in just the textblocks it touched. A late result
+ * must still have the same immutable block in this view's pending set. */
 export function codeHighlightState(): Plugin<CodeHighlights> {
   return new Plugin<CodeHighlights>({
     key: highlightKey,
     state: {
-      init() { return { entries: [], decorations: DecorationSet.empty }; },
-      apply(transaction, value) {
-        const change = transaction.getMeta(highlightKey) as HighlightChange | undefined;
-        const refresh: decorateBlocks.Range[] = [];
-        let entries = value.entries;
-        if (change?.kind === 'highlight' && change.doc === transaction.doc) {
-          entries = change.entries;
-          const complete = new Set(value.entries.map(entry => entry.node));
-          for (const block of change.blocks) {
-            if (complete.has(block.node)) continue;
-            refresh.push({ from: block.position, to: block.position + block.node.nodeSize - 1 });
-          }
-        } else if (!transaction.docChanged) return value;
-        const colors = new CodeColors(entries);
-        const decorations = updateBlockDecorations(value.decorations, transaction, (node, position) => colors.draw(node, position), refresh, node => colors.clear(node));
-        return { entries: entries.filter(entry => !colors.removed.has(entry.node)), decorations };
+      init(_, state) {
+        return { pending: decorateBlocks(state.doc, requestCode), decorations: DecorationSet.empty };
+      },
+      apply(tr, value) {
+        if (tr.docChanged) {
+          const changes = changedRanges(tr.steps, tr.mapping);
+          const colors = new TokenColors(value.decorations.map(changes.mapping, tr.doc), 'md-code-block-token');
+          const pending = redrawBlocks(value.pending, tr.doc, changes, (node, pos) => {
+            colors.clear(pos, pos + node.nodeSize, span => node.type !== schema.nodes.codeBlock || span.spec.owner !== node.attrs.language);
+            return requestCode(node, pos);
+          });
+          return { pending, decorations: colors.apply(tr.doc) };
+        }
+        const results = tr.getMeta(highlightKey) as ReadonlyMap<Decoration, readonly Highlighter.Token[]> | undefined;
+        if (!results) return value;
+        const colors = new TokenColors(value.decorations, 'md-code-block-token');
+        for (const [block, tokens] of results) {
+          const node: Node = block.spec.node;
+          colors.paint(block.from + 1, block.to - 1, node.attrs.language, tokens);
+        }
+        return { pending: value.pending.remove(Array.from(results.keys())), decorations: colors.apply(tr.doc) };
       },
     },
     props: { decorations(state) { return highlightKey.getState(state)!.decorations; } },
   });
 }
 
+/** The active touch toolbar belongs to the code block at the selection. */
+function activeCode(state: EditorState, pending: DecorationSet): DecorationSet {
+  const selection = state.selection;
+  const { $from, $to } = selection;
+  let position: number;
+  if (selection instanceof NodeSelection && selection.node.type === schema.nodes.codeBlock)
+    position = selection.from;
+  else if ($from.sameParent($to) && $from.parent.type === schema.nodes.codeBlock)
+    position = $from.before();
+  else return pending;
+  const end = position + state.doc.nodeAt(position)!.nodeSize;
+  return pending.add(state.doc, [Decoration.node(position, end, { 'data-active': 'true' })]);
+}
+
 /** Each native view owns its code DOM and asynchronous highlighting work. */
 export function codeBlockView(
-  highlighter: () => CodeHighlighter = CodeHighlighter.create,
+  highlighter: () => Highlighter = Highlighter.acquire,
   editor?: KagamiMD,
 ): Plugin {
   const labels = new Set<CodeView>();
+  const changed = new Set<CodeView>();
+
   return new Plugin({
     props: {
+      decorations(state) {
+        const pending = highlightKey.getState(state)!.pending;
+        return editor?.isReadOnly() ? pending : activeCode(state, pending);
+      },
       nodeViews: {
-        codeBlock(node, view, getPos) {
-          const label = new CodeView(node, view, getPos, () => labels.delete(label), editor);
+        codeBlock(node, view, getPos, decorations) {
+          const label = new CodeView(node, view, getPos, decorations, changed, () => labels.delete(label), editor);
           labels.add(label);
           return registerBlockView(node, label);
         },
       },
     },
     view(view) {
-      const colors = new HighlightView(view, highlighter(), labels);
+      const lease = editor?.highlighter ?? highlighter();
+      const updateControls = editableControls(view, labels);
+      const colors = new HighlightView<CodeView>(
+        view,
+        lease,
+        results => {
+          const finished = new Map<Decoration, readonly Highlighter.Token[]>();
+          for (const [label, tokens] of results) {
+            const pos = label.getPos();
+            if (pos === undefined) continue;
+            finished.set(pendingBlock(label.node, pos), tokens);
+          }
+          if (finished.size) view.dispatch(view.state.tr.setMeta('addToHistory', false).setMeta(highlightKey, finished));
+        },
+      );
+      function refresh(blocks: ReadonlySet<CodeView>): void {
+        for (const block of blocks) {
+          if (block.view !== view) continue;
+          changed.delete(block);
+          block.highlight(colors);
+        }
+        colors.update();
+      }
+
+      // ProseMirror constructs the initial node views before the plugin view.
+      refresh(labels);
       return {
         update() {
-          for (const label of labels) if (label.view === view) label.sync();
-          colors.update();
+          updateControls();
+          refresh(changed);
         },
         destroy() {
           colors.destroy();
+          if (!editor) lease.dispose();
         },
       };
     },
@@ -232,35 +223,6 @@ export const enterInCode: PMCommand = (state, dispatch, view) => {
   return true;
 };
 
-/** The highlighted languages, with plain text first; other fence labels remain valid. */
-export const codeBlockLanguages: readonly KagamiMD.CodeBlockLanguageChoice[] = Object.freeze([
-  { value: '', label: 'Plain text' },
-  ...[...grammars].sort((a, b) => a.label.localeCompare(b.label))
-    .map(grammar => ({ value: grammar.id, label: grammar.label })),
-].map(value => Object.freeze(value)));
-
-interface Code {
-  readonly node: Node;
-  readonly position: number;
-}
-interface HighlightChange {
-  readonly kind: 'highlight';
-  readonly doc: Node;
-  readonly blocks: readonly Code[];
-  readonly entries: readonly CodeHighlightEntry[];
-}
-interface Request {
-  readonly node: Node;
-  readonly result: Promise<CodeHighlightEntry>;
-}
-interface SharedHighlighter {
-  readonly highlighter: CodeHighlighter;
-  references: number;
-}
-
-const highlightKey = new PluginKey<CodeHighlights>('code-block');
-let shared: SharedHighlighter | undefined;
-
 function codeSelection(state: EditorState): TextSelection | null {
   const selection = state.selection;
   if (
@@ -280,108 +242,6 @@ function indentation(text: string, start: number): number {
   return text[start + 1] === ' ' ? 2 : 1;
 }
 
-class CodeColors {
-  readonly removed = new Set<Node>();
-  private readonly known: ReadonlyMap<Node, CodeHighlightEntry>;
-
-  constructor(entries: readonly CodeHighlightEntry[]) {
-    this.known = new Map(entries.map(entry => [entry.node, entry]));
-  }
-
-  clear(node: Node): void {
-    if (node.type === schema.nodes.codeBlock) this.removed.add(node);
-    else if (!node.isTextblock) node.forEach(child => this.clear(child));
-  }
-
-  draw(node: Node, position: number): Decoration[] {
-    const result: Decoration[] = [];
-    if (node.type === schema.nodes.codeBlock) {
-      this.removed.delete(node);
-      for (const token of this.known.get(node)?.tokens ?? []) {
-        if (token.from < 0 || token.to <= token.from || token.to > node.content.size) continue;
-        result.push(Decoration.inline(position + 1 + token.from, position + 1 + token.to, { class: 'md-code-block-token', style: token.style }));
-      }
-    } else if (!node.isTextblock) {
-      node.forEach((child, offset) => result.push(...this.draw(child, position + offset + 1)));
-    }
-    return result;
-  }
-}
-
-/** Pending work follows the current document; completed work lives in plugin state. */
-class HighlightView implements PluginView {
-  private pending: Request[] = [];
-  private generation = 0;
-  private destroyed = false;
-  private doc: Node | undefined;
-  private composing = false;
-
-  constructor(readonly view: EditorView, readonly highlighter: CodeHighlighter, readonly labels: ReadonlySet<CodeView>) {
-    view.dom.addEventListener('compositionstart', this.start);
-    view.dom.addEventListener('compositionend', this.end);
-    this.update();
-  }
-
-  update(): void {
-    const { view } = this;
-    const doc = view.state.doc;
-    const composing = view.composing || compositionState(view.state)?.isComposing === true;
-    if (this.doc === doc && this.composing === composing) return;
-    this.doc = doc;
-    this.composing = composing;
-    const generation = ++this.generation;
-    if (composing) return;
-    const blocks: Code[] = [];
-    for (const label of this.labels) {
-      if (label.view !== view) continue;
-      const block = label.block;
-      if (block) blocks.push(block);
-    }
-    blocks.sort((a, b) => a.position - b.position);
-    const complete = new Map(highlightKey.getState(view.state)!.entries.map(entry => [entry.node, entry]));
-    this.pending = this.pending.filter(request => blocks.some(block => block.node === request.node));
-    if (blocks.every(block => complete.has(block.node))) return;
-    const promises = blocks.map(block => {
-      const known = complete.get(block.node);
-      return known ? Promise.resolve(known) : this.request(block.node);
-    });
-    void Promise.all(promises).then(entries => {
-      if (
-        this.destroyed || view.isDestroyed || this.generation !== generation || view.state.doc !== doc ||
-        view.composing || compositionState(view.state)?.isComposing
-      ) return;
-      this.pending = [];
-      const change: HighlightChange = { kind: 'highlight', doc, blocks, entries };
-      view.dispatch(view.state.tr.setMeta('addToHistory', false).setMeta(highlightKey, change));
-    });
-  }
-
-  private request(node: Node): Promise<CodeHighlightEntry> {
-    const known = this.pending.find(request => request.node === node);
-    if (known) return known.result;
-    const result = this.highlighter.highlight(node.textContent, node.attrs.language)
-      .catch(() => []).then(tokens => ({ node, tokens }));
-    this.pending.push({ node, result });
-    return result;
-  }
-
-  private start = (): void => this.update();
-  private end = (): void => {
-    queueMicrotask(() => {
-      if (!this.destroyed && !this.view.isDestroyed) this.update();
-    });
-  };
-
-  destroy(): void {
-    this.destroyed = true;
-    this.generation++;
-    this.pending = [];
-    this.view.dom.removeEventListener('compositionstart', this.start);
-    this.view.dom.removeEventListener('compositionend', this.end);
-    this.highlighter.dispose();
-  }
-}
-
 /** ProseMirror keeps the code content while the language label updates around it. */
 class CodeView implements BlockView {
   readonly dom: HTMLDivElement;
@@ -392,12 +252,17 @@ class CodeView implements BlockView {
   private readonly pre: HTMLPreElement;
   private readonly control: RegisteredControl;
   private destroyed = false;
+  private readonly lines = new TokenLines();
+  private pending = false;
+  private colors?: HighlightView<CodeView>;
 
   /** Mount the language control beside the editable code and bind its lifetime to this block. */
   constructor(
-    private node: Node,
+    public node: Node,
     readonly view: EditorView,
     readonly getPos: () => number | undefined,
+    decorations: readonly Decoration[],
+    private readonly changed: Set<CodeView>,
     private readonly remove: () => void,
     private readonly editor?: KagamiMD,
   ) {
@@ -426,7 +291,7 @@ class CodeView implements BlockView {
     this.pre = this.dom.appendChild(document.createElement('pre'));
     this.pre.spellcheck = false;
     this.contentDOM = this.pre.appendChild(document.createElement('code'));
-    this.sync();
+    this.update(node, decorations);
   }
 
   /** Emit pure-JSON `code-block-language` click with live control ID, position, and rect. */
@@ -440,53 +305,48 @@ class CodeView implements BlockView {
       controlId: this.control.id,
       pos: pos as EditorLoc,
       rect: elementRect(this.button),
-      language: this.language,
+      language: this.language.value,
     }));
   }
 
   get box(): HTMLElement { return this.dom; }
   get content(): HTMLElement { return this.pre; }
 
-  get block(): Code | null {
-    const position = this.getPos();
-    return position === undefined ? null : { node: this.node, position };
-  }
-
-  private get language(): string {
+  private get language(): KagamiMD.CodeBlockLanguageChoice {
     const value: string = this.node.attrs.language ?? '';
-    const grammar = language(value);
-    if (grammar) return grammar.id;
-    return ['', 'text', 'txt', 'plain', 'plaintext'].includes(value.toLowerCase()) ? '' : value;
+    const languages = this.editor?.codeLanguages ?? CodeLanguages.builtIn;
+    return languages.get(value)?.choice ?? { value, label: value };
   }
 
-  /** Keep the language name and the selected block's touch toolbar in sync with the editor. */
+  /** Update the label when the language or the view's editability changes. */
   sync(): void {
     const value: string | null = this.node.attrs.language;
     if (value) this.pre.dataset.lang = value;
     else this.pre.removeAttribute('data-lang');
     this.button.disabled = !this.view.editable;
-    const selected = this.language;
-    const label = codeBlockLanguages.find(choice => choice.value === selected)?.label ?? selected;
+    const { label } = this.language;
     if (this.label.textContent !== label) this.label.textContent = label;
     const accessibleLabel = `Code block language: ${label}`;
     if (this.button.getAttribute('aria-label') !== accessibleLabel) this.button.setAttribute('aria-label', accessibleLabel);
-    const pos = this.getPos();
-    const selection = this.view.state.selection;
-    const active = this.view.editable && pos !== undefined && (selection instanceof NodeSelection
-      ? selection.from === pos : selection.from > pos && selection.to < pos + this.node.nodeSize);
-    if (active) {
-      if (this.dom.dataset.active !== 'true') this.dom.dataset.active = 'true';
-    } else {
-      delete this.dom.dataset.active;
-    }
   }
 
   /** Reuse the DOM wrapper across `codeBlock` updates so selection and code content stay intact. */
-  update(node: Node): boolean {
+  update(node: Node, decorations: readonly Decoration[]): boolean {
     if (node.type !== this.node.type) return false;
+    const pending = decorations.some(decoration => decoration.spec.node === node);
+    if (this.pending !== pending || this.node !== node) this.changed.add(this);
+    if (this.node.attrs.language !== node.attrs.language || !node.content.size) this.lines.clear();
     this.node = node;
+    this.pending = pending;
     this.sync();
     return true;
+  }
+
+  /** The plugin owns the queue. A block can withdraw its request on removal. */
+  highlight(colors: HighlightView<CodeView>): void {
+    this.colors = this.pending ? colors : undefined;
+    if (this.pending) colors.request(this, (lease, signal) => lease.highlight(this.node.textContent, this.node.attrs.language, signal, this.lines));
+    else colors.cancel(this);
   }
 
   /** Isolate button events from ProseMirror's editor view; Undo/Redo keys route through `button.onkeydown`. */
@@ -504,94 +364,13 @@ class CodeView implements BlockView {
   /** Release listener callbacks and unregister this view from `codeBlockView`. */
   destroy(): void {
     this.destroyed = true;
+    this.changed.delete(this);
+    this.colors?.cancel(this);
+    this.colors = undefined;
+    this.lines.clear();
     this.control.dispose();
     this.remove();
     this.button.onclick = null;
     this.button.onkeydown = null;
   }
-}
-
-/** Lazy grammar loading keeps unsupported labels editable as plain text. */
-class ShikiHighlighter implements CodeHighlighter {
-  private disposed = false;
-  private instance: HighlighterCore | undefined;
-  private initialization: Promise<HighlighterCore> | undefined;
-  private readonly languages = new Map<string, Promise<void>>();
-
-  private initialize(): Promise<HighlighterCore> {
-    if (!this.initialization) {
-      this.initialization = Promise.all([import('shiki/core'), import('shiki/engine/oniguruma')])
-        .then(async ([core, engine]) => {
-          const highlighter = await core.createHighlighterCore({
-            themes: [import('shiki/themes/github-light.mjs'), import('shiki/themes/github-dark-default.mjs')],
-            langs: [],
-            engine: engine.createOnigurumaEngine(import('shiki/wasm')),
-          });
-          if (this.disposed) highlighter.dispose();
-          else this.instance = highlighter;
-          return highlighter;
-        });
-    }
-    return this.initialization;
-  }
-
-  async highlight(code: string, name: string | null): Promise<readonly CodeHighlighter.Token[]> {
-    const grammar = language(name);
-    if (this.disposed || !grammar || !code) return [];
-    try {
-      const highlighter = await this.initialize();
-      if (this.disposed) return [];
-      let loading = this.languages.get(grammar.id);
-      if (!loading) {
-        loading = highlighter.loadLanguage(grammar.load);
-        this.languages.set(grammar.id, loading);
-      }
-      await loading;
-      if (this.disposed) return [];
-      // Shiki owns tokenization, including multiline grammar state and absolute UTF-16 offsets.
-      // Both palettes share token ranges; a theme switch never replaces editable DOM.
-      const lines = highlighter.codeToTokensWithThemes(code, {
-        lang: grammar.id,
-        themes: { light: 'github-light', dark: 'github-dark-default' },
-      });
-      const result: CodeHighlighter.Token[] = [];
-      for (const line of lines) {
-        for (const token of line) {
-          if (!token.content) continue;
-          const light = token.variants.light;
-          const style = [
-            `--editor-shiki-light:${light.color ?? 'inherit'}`,
-            `--editor-shiki-dark:${token.variants.dark.color ?? 'inherit'}`,
-            'color:var(--editor-shiki-light)',
-            'color:light-dark(var(--editor-shiki-light),var(--editor-shiki-dark))',
-          ];
-          const font = light.fontStyle ?? 0;
-          if (font > 0) {
-            if (font & 1) style.push('font-style:italic');
-            if (font & 2) style.push('font-weight:bold');
-            if (font & 4) style.push('text-decoration:underline');
-          }
-          result.push({ from: token.offset, to: token.offset + token.content.length, style: style.join(';') });
-        }
-      }
-      return result;
-    } catch {
-      // Failed resource promises remain settled, so typing cannot start a retry loop.
-      return [];
-    }
-  }
-
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    if (this.instance) this.instance.dispose();
-    this.instance = undefined;
-    this.languages.clear();
-  }
-}
-
-function language(name: string | null) {
-  if (name === null) return undefined;
-  const normalized = name.toLowerCase();
-  return grammars.find(grammar => grammar.id === normalized || grammar.aliases.includes(normalized));
 }

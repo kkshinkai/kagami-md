@@ -5,11 +5,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Fragment, type Node, type NodeType, type Schema, Slice } from 'prosemirror-model';
+import { Fragment, type Node, type NodeType, type ResolvedPos, type Schema, Slice } from 'prosemirror-model';
 import { parseYAML } from '../parse/parse.js';
 import { parseFrontmatter, type Parser, readYAML, YAMLFrontMatterSyntax, YAMLMappingSyntax, YAMLSequenceSyntax } from '../syntax/index.js';
 import { schema } from '../types/schema.js';
-import { unparseAlone } from './unparse.js';
+import { type unparse, unparseSlice } from './unparse.js';
 import { unparseYAML, unparseYAMLBody } from './yaml.js';
 
 /** The enclosing container kind of a classified YAML slice. */
@@ -68,12 +68,6 @@ export namespace YAMLAdaptation {
     readonly kind: 'entries';
     readonly nodes: readonly Node[];
   }
-}
-
-/** Optional parser and source serializer supplied when adapting Markdown blocks into YAML. */
-export interface YAMLAdaptOptions {
-  readonly parser?: Parser;
-  readonly blockText?: (node: Node) => string;
 }
 
 /** Whether `node` belongs to structured YAML front matter or its transferred entries. */
@@ -283,7 +277,7 @@ export function parseYAMLCodeBlock(node: Node, targetSchema: Schema, parser?: Pa
   const source = node.textContent;
   // Code blocks omit their closing fence newline just like `unparseYAML` strips its trailing newline;
   // restoring `\n` keeps block scalar chomping (`|-`, `|`, `|+`) a bijection across transfers.
-  const value = source ? readYAML(source + '\n') : undefined;
+  const value = source ? readYAML(source + '\n', parser?.frontmatterReference) : undefined;
   if (value) {
     // Reject implicit empty block containers from blank/comment text, while keeping explicit `{}` and `[]`.
     const emptyNonFlow = (value instanceof YAMLMappingSyntax || value instanceof YAMLSequenceSyntax) &&
@@ -308,118 +302,68 @@ export function parseYAMLCodeBlock(node: Node, targetSchema: Schema, parser?: Pa
   return null;
 }
 
-/** Adapt incoming nodes to a target YAML slot (`mapping`, `sequence`, or `value`). */
-export function adaptToYAMLTarget(
-  nodes: readonly Node[],
-  target: 'mapping' | 'sequence',
-  targetSchema: Schema,
-  options?: YAMLAdaptOptions,
-): YAMLAdaptation.Entries;
-export function adaptToYAMLTarget(
-  nodes: readonly Node[],
-  target: YAMLTarget,
-  targetSchema: Schema,
-  options?: YAMLAdaptOptions,
-): YAMLAdaptation;
-export function adaptToYAMLTarget(
-  nodes: readonly Node[],
-  target: YAMLTarget,
-  targetSchema: Schema,
-  options?: YAMLAdaptOptions,
-): YAMLAdaptation {
-  return new YAMLTargetAdapter(targetSchema, options).adapt(nodes, target);
-}
+/** A transfer carries one position and the writing options of its document.
+ * An inline run is one string even when marks or line endings split its nodes. */
+export class YAMLTargetAdapter {
+  private readonly targetSchema: Schema;
 
-/** Context shared while adapting pasted or dropped nodes into a target YAML slot. */
-class YAMLTargetAdapter {
-  constructor(
-    private readonly targetSchema: Schema,
-    private readonly options?: YAMLAdaptOptions,
-  ) {}
+  constructor(private readonly from: ResolvedPos, private readonly options: unparse.Options) {
+    this.targetSchema = from.doc.type.schema;
+  }
 
-  /** Adapt `nodes` into values or spliced entries according to the destination `target` slot. */
+  /** Materialize the written source as one field, including an explicit empty string. */
+  stringFromSource(nodes: readonly Node[]): Node {
+    const slice = new Slice(Fragment.fromArray(nodes), 0, 0);
+    return this.stringScalar(unparseSlice(slice, this.from, this.options), true);
+  }
+
+  /** One value fits a pair slot. Several inputs replace the enclosing pair as entries. */
+  adapt(nodes: readonly Node[], target: 'mapping' | 'sequence'): YAMLAdaptation.Entries;
+  adapt(nodes: readonly Node[], target: YAMLTarget): YAMLAdaptation;
   adapt(nodes: readonly Node[], target: YAMLTarget): YAMLAdaptation {
-    switch (target) {
-      case 'mapping':
-        return {
-          kind: 'entries',
-          nodes: nodes.flatMap(node => this.mappingEntries(node)),
-        };
-      case 'sequence':
-        return {
-          kind: 'entries',
-          nodes: nodes.flatMap(node => this.sequenceItems(node)),
-        };
-      case 'value':
-        return this.valueSlot(nodes);
+    if (nodes.length && nodes.every(node => node.isInline)) nodes = [this.stringFromSource(nodes)];
+    if (target === 'value') {
+      if (nodes.length === 1) return this.read(nodes[0]!, target);
+      target = 'mapping';
     }
+    const entries: Node[] = [];
+    for (const node of nodes) {
+      const item = this.read(node, target);
+      switch (item.kind) {
+        case 'entries':
+          entries.push(...item.nodes);
+          break;
+        case 'value':
+          entries.push(target === 'mapping' ? this.unnamedPair(item.node) : item.node);
+          break;
+      }
+    }
+    return { kind: 'entries', nodes: entries };
   }
 
-  /** Convert one node into `yamlPair` entries for a `yamlMapping` container. */
-  private mappingEntries(node: Node): readonly Node[] {
-    const { yamlFrontMatter, yamlMapping, yamlPair } = this.targetSchema.nodes;
-    if (node.type === yamlFrontMatter) return node.firstChild ? node.firstChild.content.content : [];
-    if (node.type === yamlPair) return [node];
-    if (node.type.isInGroup('yamlNode')) return [this.unnamedPair(node)];
-    if (isYAMLCodeBlock(node)) {
-      const parsed = parseYAMLCodeBlock(node, this.targetSchema, this.options?.parser);
-      if (parsed) {
-        // Splice non-empty mapping pairs directly so `{ a: 1, b: 2 }` adds siblings rather than `"": { ... }`.
-        if (parsed.type === yamlMapping && parsed.childCount > 0) return parsed.content.content;
-        return [this.unnamedPair(parsed)];
-      }
+  /** Carried collections are values. A document or a YAML fence can contribute
+   * siblings when its root matches the receiving collection. */
+  private read(node: Node, target: YAMLTarget): YAMLAdaptation {
+    const { yamlFrontMatter, yamlMapping, yamlPair, yamlSequence } = this.targetSchema.nodes;
+    if (node.type === yamlPair) {
+      return target === 'sequence' ? { kind: 'value', node: node.child(1) } : { kind: 'entries', nodes: [node] };
     }
-    return [this.unnamedPair(this.stringScalar(this.sourceText(node), true))];
-  }
-
-  /** Convert one node into `yamlNode` items for a `yamlSequence` container. */
-  private sequenceItems(node: Node): readonly Node[] {
-    const { yamlFrontMatter, yamlPair, yamlSequence } = this.targetSchema.nodes;
-    if (node.type === yamlFrontMatter) return node.firstChild ? [node.firstChild] : [];
-    if (node.type === yamlPair) return [node.child(1)];
-    if (node.type.isInGroup('yamlNode')) return [node];
-    if (isYAMLCodeBlock(node)) {
-      const parsed = parseYAMLCodeBlock(node, this.targetSchema, this.options?.parser);
-      if (parsed) {
-        // Splice non-empty sequence items directly so `[a, b]` appends flat elements instead of nesting `[ [a, b] ]`.
-        if (parsed.type === yamlSequence && parsed.childCount > 0) return parsed.content.content;
-        return [parsed];
-      }
+    if (node.type.isInGroup('yamlNode')) return { kind: 'value', node };
+    let root: Node;
+    if (node.type === yamlFrontMatter) {
+      if (!node.firstChild) return { kind: 'entries', nodes: [] };
+      root = node.firstChild;
+      if (target === 'mapping') return { kind: 'entries', nodes: root.content.content };
+    } else if (isYAMLCodeBlock(node)) {
+      const parsed = parseYAMLCodeBlock(node, this.targetSchema, this.options.parser);
+      if (!parsed) return { kind: 'value', node: this.stringScalar(node.textContent, true) };
+      root = parsed;
+    } else {
+      return { kind: 'value', node: this.stringFromSource([node]) };
     }
-    return [this.stringScalar(this.sourceText(node), true)];
-  }
-
-  /** Adapt nodes written onto a selected pair's single value slot, promoting to mapping entries when multi-valued. */
-  private valueSlot(nodes: readonly Node[]): YAMLAdaptation {
-    if (nodes.length !== 1) {
-      return this.adapt(nodes, 'mapping');
-    }
-    const only = nodes[0]!;
-    const { yamlFrontMatter, yamlMapping, yamlPair } = this.targetSchema.nodes;
-    if (only.type === yamlFrontMatter && only.firstChild) {
-      if (only.firstChild.childCount > 0) {
-        return { kind: 'entries', nodes: only.firstChild.content.content };
-      }
-      return { kind: 'value', node: only.firstChild };
-    }
-    if (only.type.isInGroup('yamlNode')) {
-      return { kind: 'value', node: only };
-    }
-    if (isYAMLCodeBlock(only)) {
-      const parsed = parseYAMLCodeBlock(only, this.targetSchema, this.options?.parser);
-      if (parsed) {
-        if (parsed.type === yamlMapping && parsed.childCount > 0) {
-          return { kind: 'entries', nodes: parsed.content.content };
-        }
-        return { kind: 'value', node: parsed };
-      }
-      // Invalid or empty `yaml` code blocks fall back to plain string text without keeping outer fences.
-      return { kind: 'value', node: this.stringScalar(only.textContent, true) };
-    }
-    if (only.type !== yamlPair) {
-      return { kind: 'value', node: this.stringScalar(this.sourceText(only), true) };
-    }
-    return { kind: 'entries', nodes: [only] };
+    const collection = target === 'sequence' ? yamlSequence : yamlMapping;
+    if (root.type === collection && root.childCount) return { kind: 'entries', nodes: root.content.content };
+    return { kind: 'value', node: root };
   }
 
   /** Wrap a YAML value in a pair with an empty string key (`"": value`). */
@@ -443,16 +387,6 @@ class YAMLTargetAdapter {
       }
       : { tag: 'string' };
     return this.targetSchema.nodes.yamlScalar.create(attrs, content);
-  }
-
-  /** Extract inner YAML text from `yaml` code blocks or serialized Markdown source from other body blocks. */
-  private sourceText(node: Node): string {
-    if (isYAMLCodeBlock(node)) return node.textContent;
-    if (this.options?.blockText) return this.options.blockText(node);
-    const { listItem, rawFrontMatter } = this.targetSchema.nodes;
-    return node.type.isInGroup('block') || node.type === listItem || node.type === rawFrontMatter
-      ? unparseAlone(node).body
-      : node.textContent;
   }
 }
 

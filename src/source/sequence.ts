@@ -5,10 +5,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Something a sequence can measure, and whose source text it can give. */
+/** A sequence measures units independently in two coordinates. */
 interface Measured {
   readonly length: number;
   readonly size: number;
+}
+
+/** Source units can also supply text within their length. */
+interface TextUnit extends Measured {
   appendText(from: number, to: number, parts: string[]): void;
 }
 
@@ -57,7 +61,12 @@ export abstract class Sequence<T extends Measured> {
     return SequenceNode.from([this, other]);
   }
   /** Append only intersecting source text, without joining it. */
-  abstract appendText(from: number, to: number, parts: string[]): void;
+  appendText(this: Sequence<TextUnit>, from: number, to: number, parts: string[]): void {
+    this.between(from, to, (unit, start, end) => unit.appendText(start, end, parts));
+  }
+
+  /** Visit the parts of units intersecting a length range. */
+  abstract between(from: number, to: number, visit: (unit: T, from: number, to: number) => void): void;
 
   /** @internal */
   abstract find(position: number, editor: boolean): Sequence.Found<T>;
@@ -120,13 +129,13 @@ class SequenceLeaf<T extends Measured> extends Sequence<T> {
     if (from >= to) return;
     parts.push(from === 0 && to === this.count ? this : new SequenceLeaf(this.units.slice(from, to)));
   }
-  appendText(from: number, to: number, parts: string[]): void {
+  between(from: number, to: number, visit: (unit: T, from: number, to: number) => void): void {
     checkRange(from, to, this.length);
     let offset = 0;
     for (const unit of this.units) {
       const end = offset + unit.length;
       if (from < end && to > offset)
-        unit.appendText(Math.max(0, from - offset), Math.min(unit.length, to - offset), parts);
+        visit(unit, Math.max(0, from - offset), Math.min(unit.length, to - offset));
       offset = end;
       if (offset >= to) break;
     }
@@ -194,13 +203,13 @@ class SequenceNode<T extends Measured> extends Sequence<T> {
       if (offset >= to) break;
     }
   }
-  appendText(from: number, to: number, parts: string[]): void {
+  between(from: number, to: number, visit: (unit: T, from: number, to: number) => void): void {
     checkRange(from, to, this.length);
     let offset = 0;
     for (const child of this.children) {
       const end = offset + child.length;
       if (from < end && to > offset)
-        child.appendText(Math.max(0, from - offset), Math.min(child.length, to - offset), parts);
+        child.between(Math.max(0, from - offset), Math.min(child.length, to - offset), visit);
       offset = end;
       if (offset >= to) break;
     }

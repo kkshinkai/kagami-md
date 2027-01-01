@@ -10,8 +10,9 @@ import { type EditorState, Plugin, PluginKey, type Transaction } from 'prosemirr
 import type { Mapping } from 'prosemirror-transform';
 import { BindingLabels, type BindingSet } from '../parse/bindings.js';
 import { fieldOptions, fieldSource, hasPending, readContinuation, readField, splitDestinationSpace } from '../parse/field.js';
+import { isYAMLStringValue } from '../parse/scalar.js';
 import { correctCallout } from '../schema/callout.js';
-import { correctFrontmatter, normalizeFrontmatterSelection } from '../schema/frontmatter.js';
+import { correctFrontmatter, includeYAMLRoleChanges, normalizeFrontmatterSelection } from '../schema/frontmatter.js';
 import { correctHTML } from '../schema/html.js';
 import { correctList } from '../schema/list.js';
 import type { Parser } from '../syntax/index.js';
@@ -111,9 +112,13 @@ export class CorrectionFields {
         this.inputs.add(position);
       return false;
     };
-    for (const change of this.changes)
+    for (const change of includeYAMLRoleChanges(previous, tr.doc, changes))
       tr.doc.nodesBetween(change.start, change.end, (node, position) => {
-        if (node.type.isInGroup('list')) return true;
+        const nodes = node.type.schema.nodes;
+        if (
+          node.type.isInGroup('list') || node.type === nodes.yamlFrontMatter ||
+          node.type.isInGroup('yamlCollection') || node.type === nodes.yamlPair
+        ) return true;
         if (scan(node, position)) node.descendants((child, offset) => scan(child, position + 1 + offset));
         return false;
       });
@@ -189,6 +194,17 @@ export class CorrectionFields {
   }
 }
 
+/** A pointer gesture can move the selection before the paragraph it left settles. */
+export function pendingSyntax(state: EditorState): boolean {
+  const head = state.selection.$head.parent;
+  if (head.type === state.schema.nodes.paragraph && hasPending(head)) return true;
+  for (const position of phrasingKey.getState(state)!) {
+    const node = state.doc.nodeAt(position);
+    if (node?.type === state.schema.nodes.paragraph && hasPending(node)) return true;
+  }
+  return false;
+}
+
 /** Whether leaving this field can settle a Pending block or empty definition label. */
 export function settlesPhrasing(position: ResolvedPos, state: EditorState): boolean {
   const node = position.parent;
@@ -213,6 +229,8 @@ export function completedPhrasing(doc: Node, from: number, to: number, retained?
 function samePhrasing(before: ResolvedPos, after: ResolvedPos): boolean {
   if (!before.depth || before.parent.type !== after.parent.type) return false;
   if (fieldSource(before.parent) !== fieldSource(after.parent)) return false;
+  if (after.parent.type === after.doc.type.schema.nodes.yamlScalar)
+    return isYAMLStringValue(before) === isYAMLStringValue(after);
   if (!after.parent.type.isInGroup('field')) return true;
   const previous = fieldOptions(before.parent, before.depth > 1 ? before.node(-1) : null, before.index(-1));
   const current = fieldOptions(after.parent, after.depth > 1 ? after.node(-1) : null, after.index(-1));
@@ -227,7 +245,9 @@ function phrasingUpdates(transaction: Transaction): readonly PhrasingUpdate[] {
 
 /** Track fields whose caret left while a pointer gesture deferred their settlement. */
 function pendingFields(tr: Transaction, before: readonly number[], state: EditorState): readonly number[] {
-  if (tr.getMeta(phrasingKey) || restoringHistory([tr])) return [];
+  // A command can supply readings for its own blocks. Only the appended correction
+  // has also visited the fields left behind by a pointer gesture.
+  if (restoringHistory([tr]) || tr.getMeta(phrasingKey) && tr.getMeta('appendedTransaction')) return [];
   const pending = new Set(before);
   const previous = state.selection.$head;
   if (
@@ -305,7 +325,7 @@ class PhrasingCorrection {
     for (const position of positions) {
       const at = this.output.map(position, 1);
       const node = this.tr.doc.nodeAt(at);
-      if (node && node.type.isInGroup('field')) normalizeLines(this.tr, at, node);
+      if (node && node.type.isInGroup('field')) normalizeLines(this.tr, at, node, this.parser);
     }
   }
 

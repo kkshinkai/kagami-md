@@ -9,6 +9,7 @@ import { blockPreview } from '../schema/blockpreview.js';
 import { callout, calloutTriggerSource } from '../schema/callout.js';
 import { codeBlock } from '../schema/code.js';
 import { codeSpan } from '../schema/codespan.js';
+import { formulas } from '../schema/formula.js';
 import { frontmatter } from '../schema/frontmatter.js';
 import { heading } from '../schema/heading.js';
 import { html } from '../schema/html.js';
@@ -80,7 +81,10 @@ export function compilePlugins(spec: KagamiState.Spec = {}): CompiledPlugins {
     ...heading(),
     ...tables(),
     ...math(),
-    PluginDesc.view(() => blockView(), PluginRank.Lowest),
+    ...(spec.formula ? formulas(spec.formula) : []),
+    // Direct view props precede all state plugins, even those of higher rank.
+    // The generic frame must follow dedicated node views in both lists.
+    PluginDesc.viewState(() => blockView(), PluginRank.Lowest),
     PluginDesc.view(editor => editor?.drawnSelection ? drawSelection() : null, PluginRank.Lowest),
   ]);
 }

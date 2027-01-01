@@ -17,17 +17,26 @@ import type {
 } from '../types/index.js';
 import { compiler, fromMarkdown } from '../compile/index.js';
 import { blockEvents, parseEvents } from '../compile/events.js';
+import { queryEvents } from '../compile/query.js';
+import { frontmatterReference } from '../constructs/query/frontmatter-reference.js';
 import { createCompiler, createConfig } from '../compile/tree.js';
 import { postprocess } from '../kernel/postprocess.js';
-import { types } from '../kernel/utils/symbol/index.js';
+import { codes, types } from '../kernel/utils/symbol/index.js';
 import { linearize } from '../compile/frontier.js';
-import { BlockSyntax, DocumentSyntax } from './block.js';
-import { InlineSyntax, PendingSyntax } from './inline.js';
+import { BlockSyntax, DocumentSyntax, type YAMLScalarSyntax } from './block.js';
+import { InlineSyntax, PendingSyntax, TagSyntax, WikilinkSyntax } from './inline.js';
+import { paragraphReactions } from './paragraph-reactions.js';
+import { fitsOnMarkerLine } from './marker-line.js';
+import { repairPhrasing, type TextRepair } from './reactions.js';
+// ZWSP edge mark: writing asks the same field reader as file compilation.
+import { type EdgeMarkKind, type EdgeMarkPlace, needsEdgeMark } from './edge-mark.js';
 import type { Frontier } from './frontier.js';
 import type { Config, Extension as CompileExtension, Options } from '../compile/types.js';
 
 import {
+  expression,
   inlinePhrasings,
+  paragraphInterruptions,
   partOfFile,
   phrasingDocument,
   stringPhrasings,
@@ -145,7 +154,9 @@ export type Transduction =
       blocks: Array<BlockSyntax>;
     };
 
-interface Grammars {
+/** @internal */
+export interface Grammars {
+  readonly paragraphInterruptions: FullNormalizedExtension;
   readonly wholeDocument: FullNormalizedExtension;
   readonly partOfFile: FullNormalizedExtension;
   readonly phrasingDocument: FullNormalizedExtension;
@@ -205,6 +216,34 @@ function resolveGrammars(
   return compileGrammars(extensions);
 }
 
+/** Bind a whole-value query to the same two optional constructs as the body. */
+function resolveFrontmatterReference(
+  options: Parser.Options | undefined,
+  config: Config,
+  query: queryEvents.Options
+): YAMLScalarSyntax.ReadReference | undefined {
+  if (!options?.frontmatterReferences || !options.extensions) return;
+  const tags = options.extensions.includes(tag);
+  const wikilinks = options.extensions.includes(wikilink);
+  if (!tags && !wikilinks) return;
+  const initial = frontmatterReference(tags, wikilinks);
+  const compile = compiler({ ...query, contentType: 'text', config });
+
+  return function read(value) {
+    const first = value.charCodeAt(0);
+    if (
+      first !== codes.space &&
+      !(tags && first === codes.numberSign) &&
+      !(wikilinks && first === codes.leftSquareBracket)
+    ) return null;
+    const events = queryEvents(value, initial, query);
+    if (!events.some(([, token]) => token.type === 'tag' || token.type === 'wikilink')) return null;
+    const { children } = compile(events, value);
+    const node = children.find(child => child instanceof TagSyntax || child instanceof WikilinkSyntax);
+    return node ? { node, frontier: linearize(children) } : null;
+  };
+}
+
 /**
  * A compiled Markdown parser bound to one fixed dialect (`target`, `cjkFriendly`, and optional
  * syntax `extensions`). Its construct tables and compiler handlers are assembled once and reused
@@ -213,6 +252,10 @@ function resolveGrammars(
 export class Parser {
   readonly target: Target;
   readonly cjkFriendly: boolean;
+  /** Whether pasted brace blocks can retain their literal document type. */
+  readonly expressions: boolean;
+  /** The same whole-value reading for file input and edits to one decoded field. */
+  readonly frontmatterReference?: YAMLScalarSyntax.ReadReference;
   private readonly grammars: Grammars;
   private readonly documentConfig: Config;
   private readonly phrasingConfig: Config;
@@ -224,6 +267,13 @@ export class Parser {
     this.documentConfig = state.documentConfig;
     this.phrasingConfig = state.phrasingConfig;
     this.grammars = resolveGrammars(state, options?.extensions);
+    this.expressions = options?.extensions?.includes(expression) ?? false;
+    this.frontmatterReference = resolveFrontmatterReference(options, this.phrasingConfig, {
+      constructs: this.grammars.wholeDocument,
+      cjkFriendly: this.cjkFriendly,
+      target: this.target,
+      preserveNUL: true,
+    });
   }
 
   /**
@@ -241,6 +291,9 @@ export class Parser {
         target: this.target,
         cjkFriendly: this.cjkFriendly,
         constructs: this.grammars.wholeDocument,
+        frontmatterReference: this.frontmatterReference,
+        // ZWSP edge mark: resolve file candidates with the field's dialect.
+        fileParser: this,
         config: this.documentConfig,
       }),
     };
@@ -252,9 +305,31 @@ export class Parser {
       target: this.target,
       cjkFriendly: this.cjkFriendly,
       constructs: this.grammars.partOfFile,
+      // ZWSP edge mark: a file fragment has the same field grammar.
+      fileParser: this,
       bindings: options?.bindings,
       config: this.documentConfig,
     }).children;
+  }
+
+  /** Continuation lines that would interrupt the paragraph at this column. */
+  paragraphReactions(text: string, column: number): readonly number[] {
+    return paragraphReactions(text, column, this.grammars.paragraphInterruptions);
+  }
+
+  /** Whether an item can share its marker line with the first child. */
+  fitsOnMarkerLine(prefix: string, line: string, column: number): boolean {
+    return fitsOnMarkerLine(prefix, line, column, this.grammars.partOfFile);
+  }
+
+  /** Protect literal field text against the constructs enabled in this document. */
+  repairPhrasing(text: string, phrasing: Phrasing, options?: repairPhrasing.Options): TextRepair[] {
+    return repairPhrasing(this.grammars, text, phrasing, options);
+  }
+
+  /** ZWSP edge mark: whether this field needs protection at its leading edge. */
+  needsEdgeMark(text: string, kind: EdgeMarkKind, place?: EdgeMarkPlace): boolean {
+    return needsEdgeMark(this, text, kind, place);
   }
 
   /** Evaluate one editable phrasing under its grammar and settlement state. */
@@ -385,6 +460,8 @@ export namespace Parser {
     cjkFriendly?: boolean;
     /** Optional syntax extensions combined after the base grammar. */
     extensions?: ReadonlyArray<Extension>;
+    /** Let enabled tag and wiki link constructs read whole YAML string values. */
+    frontmatterReferences?: boolean;
   }
 
   /** Per-call context for `Parser.parseBlocks`. */
@@ -437,6 +514,7 @@ function compileGrammars(extensions: ReadonlyArray<Extension>): Grammars {
   const plainString = extend(stringPhrasings.linkLabel, extensions);
   return {
     wholeDocument: extend(wholeDocument, extensions),
+    paragraphInterruptions: extend(paragraphInterruptions, extensions),
     partOfFile: extend(partOfFile, extensions),
     phrasingDocument: extend(phrasingDocument, extensions),
     inlinePhrasings: {

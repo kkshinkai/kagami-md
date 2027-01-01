@@ -9,8 +9,8 @@ import { type Fragment, Mark, type MarkType, type Node, type ResolvedPos } from 
 import { type Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import type { Mapping } from 'prosemirror-transform';
 import { fieldOptions, fieldSource } from '../parse/field.js';
-import { parseContent } from '../parse/parse.js';
-import { type Frontier, type ReferenceLabels, repairPhrasing } from '../syntax/index.js';
+import { parseContent, parseYAMLReference } from '../parse/parse.js';
+import { type Frontier, type Parser, type ReferenceLabels, type YAMLScalarSyntax } from '../syntax/index.js';
 import { BindingState } from './bindings.js';
 
 /** A source range and the marks and atom width assigned by its reading. */
@@ -134,6 +134,20 @@ function syncMarks(tr: Transaction, base: number, after: Node, targets: readonly
   for (const span of additions.spans) tr.addMark(base + span.from, base + span.to, span.mark);
 }
 
+/** Only marks can change when reading an edited YAML value. Its decoded text stays intact. */
+export function setYAMLReference(tr: Transaction, position: number, field: Node, reference: YAMLScalarSyntax.Reference | null): void {
+  const base = position + 1;
+  if (!reference) {
+    if (field.childCount > 1 || field.firstChild?.marks.length) tr.removeMark(base, base + field.content.size);
+    return;
+  }
+  const content = parseYAMLReference(reference, field.textContent, tr.doc.type.schema);
+  if (field.content.eq(content)) return;
+  const targets: TargetMarks[] = [];
+  content.forEach((node, from) => targets.push({ from, to: from + node.nodeSize, marks: node.marks }));
+  syncMarks(tr, base, field, targets);
+}
+
 /** sourceStart maps a retained source suffix into the current phrasing after a prefix is consumed. */
 export function setContent(tr: Transaction, position: number, frontier: Frontier, text: string, references: ReferenceLabels, sourceStart = 0): void {
   const field = tr.doc.nodeAt(position);
@@ -187,11 +201,11 @@ function classify(frontier: Frontier, content: Fragment, sourceStart: number): F
 }
 
 /** Insert the reader's line repairs before a field is classified. */
-export function normalizeLines(tr: Transaction, position: number, node: Node): void {
+export function normalizeLines(tr: Transaction, position: number, node: Node, parser: Parser): void {
   const at = tr.doc.resolve(position + 1);
   const parent = at.depth > 1 ? at.node(-1) : null;
   const options = fieldOptions(node, parent, at.index(-1));
-  const repairs = repairPhrasing(fieldSource(node), options.phrasing);
+  const repairs = parser.repairPhrasing(fieldSource(node), options.phrasing);
   for (let index = repairs.length - 1; index >= 0; index--) {
     const repair = repairs[index]!;
     tr.insertText(repair.insert, position + 1 + repair.start, position + 1 + repair.end);

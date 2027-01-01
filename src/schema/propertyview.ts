@@ -14,13 +14,26 @@ import type { DOMNode } from '../editor/dom.js';
 import type { KagamiMD } from '../editor/editor.js';
 import { routeHistoryKey } from '../editor/input.js';
 import { elementRect, type RegisteredControl, syncControlExpanded, unregisteredControl } from '../editor/widget.js';
+import { frontmatterValueTypeIcons, referenceIcons } from '../frontmattericons.js';
 import type { EditorLoc } from '../source/index.js';
 import { canRunCommand } from '../state/input.js';
 import { schema } from '../types/schema.js';
-import { activeScalarPos, convertibleFrontmatterTypes, frontmatterKey, frontmatterTypeIcons, frontmatterValueType, insertFrontmatterEntry, isFlowCollection, isYAMLCollection, setFrontmatterBoolean } from './frontmatter.js';
+import { activeScalarPos, convertibleFrontmatterTypes, frontmatterKey, frontmatterValueType, insertFrontmatterEntry, isFlowCollection, isYAMLCollection, setFrontmatterBoolean } from './frontmatter.js';
 import { FrontmatterView } from './frontmatterview.js';
 
-/** Plugin view coordinating property view synchronization, editable toggles, and scalar focus markers. */
+/** ProseMirror updates a parent before its children. Read child roles once they are in place. */
+interface PropertyViews {
+  readonly controls: Set<EntryView | BooleanView | CollectionView>;
+  readonly parents: Set<EntryView | CollectionView>;
+}
+
+/** Structured controls belong to the open property sheet, not the source draft. */
+function structured(state: EditorState): boolean {
+  const session = frontmatterKey.getState(state);
+  return !session || (!session.collapsed && !session.source);
+}
+
+/** Coordinate property layout, editability and scalar focus after ProseMirror updates the view. */
 class PropertyViewsController implements PluginView {
   private editable: boolean;
   private focused: HTMLElement | null = null;
@@ -29,7 +42,7 @@ class PropertyViewsController implements PluginView {
   /** Synchronize the structured controls once their enclosing EditorView has finished mounting. */
   constructor(
     private readonly view: EditorView,
-    private readonly nodes: ReadonlySet<PropertyView>,
+    private readonly views: PropertyViews,
   ) {
     this.editable = view.editable;
     view.dom.addEventListener('pointerdown', this.onPointer, true);
@@ -40,14 +53,23 @@ class PropertyViewsController implements PluginView {
     this.update(view, view.state);
   }
 
-  /** Sync mounted property views and focus indicators after an editor update. */
-  update(_view: EditorView, previous: EditorState): void {
-    const editableChanged = this.editable !== this.view.editable;
-    this.editable = this.view.editable;
-    for (const node of this.nodes) {
-      if (node.view !== this.view) continue;
-      if (node instanceof FrontmatterView) node.refresh(previous, editableChanged);
-      else node.sync();
+  /** Only a change of editing mode affects every mounted control. */
+  update(view: EditorView, previous: EditorState): void {
+    const editableChanged = this.editable !== view.editable;
+    this.editable = view.editable;
+    const { controls, parents } = this.views;
+    for (const parent of parents) {
+      if (parent.view !== view) continue;
+      parents.delete(parent);
+      parent.syncChildren();
+    }
+    if (editableChanged || structured(view.state) !== structured(previous)) {
+      for (const control of controls) if (control.view === view) control.sync();
+    }
+    if (view.state.doc.firstChild?.type === schema.nodes.yamlFrontMatter) {
+      const dom = view.nodeDOM(0);
+      const sheet = dom && nodeView(dom);
+      if (sheet instanceof FrontmatterView) sheet.refresh(previous, editableChanged);
     }
     this.syncFocus();
   }
@@ -91,7 +113,7 @@ class PropertyViewsController implements PluginView {
       this.focused = next;
       if (this.focused) this.focused.dataset.focused = 'true';
     }
-    if (this.focused) {
+    if (this.focused && this.keyboardFocus !== (this.focused.dataset.focusVisible === 'true')) {
       if (this.keyboardFocus) this.focused.dataset.focusVisible = 'true';
       else delete this.focused.dataset.focusVisible;
     }
@@ -100,25 +122,18 @@ class PropertyViewsController implements PluginView {
 
 /** Property views own their DOM; the plugin updates view-dependent presentation. */
 export function propertyViews(editor?: KagamiMD): Plugin {
-  const nodes = new Set<PropertyView>();
-  const forget = (node: PropertyView): void => {
-    nodes.delete(node);
-  };
-  const remember = <T extends PropertyView>(node: T): T => {
-    nodes.add(node);
-    return node;
-  };
+  const views: PropertyViews = { controls: new Set(), parents: new Set() };
   return new Plugin({
     props: {
       nodeViews: {
-        yamlFrontMatter: (node, view, getPos) => remember(new FrontmatterView(node, view, getPos, forget)),
-        yamlPair: (node, view, getPos) => remember(new EntryView(node, view, getPos, forget, editor)),
-        yamlScalar: (node, view, getPos) => valueView(node, view, getPos, remember, forget, editor),
-        yamlMapping: (node, view, getPos) => valueView(node, view, getPos, remember, forget, editor),
-        yamlSequence: (node, view, getPos) => valueView(node, view, getPos, remember, forget, editor),
+        yamlFrontMatter: (node, view, getPos) => registerNodeView(new FrontmatterView(node, view, getPos)),
+        yamlPair: (node, view, getPos) => new EntryView(node, view, getPos, views, editor),
+        yamlScalar: (node, view, getPos) => valueView(node, view, getPos, views, editor),
+        yamlMapping: (node, view, getPos) => valueView(node, view, getPos, views, editor),
+        yamlSequence: (node, view, getPos) => valueView(node, view, getPos, views, editor),
       },
     },
-    view: view => new PropertyViewsController(view, nodes),
+    view: view => new PropertyViewsController(view, views),
   });
 }
 
@@ -156,11 +171,6 @@ export function propertyIcon(document: Document, path: string, width = '1.65'): 
   return svg;
 }
 
-export interface PropertyView extends BlockView {
-  readonly view: EditorView;
-  sync(): void;
-}
-
 /** Placeholder text for an empty scalar slot, or null when content is present. */
 export function scalarPlaceholder(node: Node, isKey: boolean): string | null {
   if (node.content.size > 0) return null;
@@ -170,9 +180,45 @@ export function scalarPlaceholder(node: Node, isKey: boolean): string | null {
 }
 
 /** Classification of an entry's value for layout and capsule styling. */
-export function entryValueKind(value: Node): 'scalar' | 'flow' | 'block' {
+function entryValueKind(value: Node): 'scalar' | 'flow' | 'block' {
   if (!isYAMLCollection(value)) return 'scalar';
   return isFlowCollection(value) ? 'flow' : 'block';
+}
+
+const entryIcons = { ...frontmatterValueTypeIcons, ...referenceIcons };
+
+/** A whole-value reference can have unmarked spaces on either side. */
+function stringIcon(value: Node): 'tag' | 'wikilink' | 'string' {
+  for (const child of value.children) {
+    if (schema.marks.tag.isInSet(child.marks)) return 'tag';
+    if (schema.marks.wikilink.isInSet(child.marks)) return 'wikilink';
+  }
+  return 'string';
+}
+
+/** Keep the YAML type on the entry and show its current reading on the button. */
+function setEntryValue(entry: HTMLElement, icon: SVGSVGElement, value: Node): void {
+  const type = frontmatterValueType(value);
+  entry.dataset.valueKind = entryValueKind(value);
+  entry.dataset.valueType = type;
+  const name = type === 'string' ? stringIcon(value) : type;
+  if (icon.dataset.type === name) return;
+  icon.dataset.type = name;
+  icon.innerHTML = entryIcons[name];
+}
+
+/** Build the same property or item button in the editor and its drag preview. */
+export function createEntryButton(entry: HTMLElement, value: Node) {
+  const doc = entry.ownerDocument;
+  const mount = doc.createElement('span');
+  mount.className = 'md-yaml-type';
+  mount.contentEditable = 'false';
+  const button = mount.appendChild(doc.createElement('button'));
+  button.type = 'button';
+  button.className = 'frontmatter-type-button';
+  const icon = button.appendChild(propertyIcon(doc, ''));
+  setEntryValue(entry, icon, value);
+  return { mount, button, icon };
 }
 
 /** Digit count string ('1', '2', ...) sizing the index column of a block sequence. */
@@ -219,30 +265,28 @@ export function createSequenceIndexBadge(document: Document, index = 1): Sequenc
 }
 
 /** Mount a property view for a scalar or collection, wrapping sequence items in an indexed `EntryView`. */
-function valueView(node: Node, view: EditorView, getPos: () => number | undefined, remember: <T extends PropertyView>(node: T) => T, forget: (node: PropertyView) => void, editor?: KagamiMD): NodeView {
-  let value: PropertyView;
-  if (node.type === schema.nodes.yamlScalar && node.attrs.tag === 'boolean')
-    value = remember(new BooleanView(node, view, getPos, forget));
-  else if (isYAMLCollection(node))
-    value = remember(new CollectionView(node, view, getPos, forget));
-  else
-    value = remember(new ScalarView(node, view, getPos, forget));
+function valueView(node: Node, view: EditorView, getPos: () => number | undefined, views: PropertyViews, editor?: KagamiMD): NodeView {
   const pos = getPos();
-  if (pos !== undefined) {
-    const at = view.state.doc.resolve(pos);
-    if (at.parent.type === schema.nodes.yamlSequence)
-      return remember(new EntryView(node, view, getPos, forget, editor, value));
-  }
-  return value;
+  const at = pos !== undefined ? view.state.doc.resolve(pos) : null;
+  let value: BlockView;
+  if (node.type === schema.nodes.yamlScalar && node.attrs.tag === 'boolean')
+    value = new BooleanView(node, view, getPos, views);
+  else if (isYAMLCollection(node))
+    value = new CollectionView(node, view, getPos, views);
+  else
+    value = new ScalarView(node, view, getPos, at?.parent.type === schema.nodes.yamlPair && at.index() === 0);
+  return at?.parent.type === schema.nodes.yamlSequence
+    ? new EntryView(node, view, getPos, views, editor, value)
+    : value;
 }
 
 /** Editable scalar field keeping its element, type class, and empty placeholder synchronized. */
-class ScalarView implements PropertyView {
+class ScalarView implements BlockView {
   readonly dom: HTMLDivElement;
   readonly contentDOM: HTMLDivElement;
   readonly brush = false;
 
-  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly forget: (node: PropertyView) => void) {
+  constructor(private node: Node, view: EditorView, private readonly getPos: () => number | undefined, private isKey: boolean) {
     this.dom = view.dom.ownerDocument.createElement('div');
     this.contentDOM = this.dom;
     registerNodeView(this);
@@ -260,13 +304,15 @@ class ScalarView implements PropertyView {
     return true;
   }
 
-  sync(): void {
-    const pos = this.getPos();
-    let isKey = false;
-    if (pos !== undefined && pos <= this.view.state.doc.content.size) {
-      const at = this.view.state.doc.resolve(pos);
-      isKey = at.parent.type === schema.nodes.yamlPair && at.index() === 0;
-    }
+  /** A retained scalar can move between the key and value slots of a pair. */
+  setKey(key: boolean): void {
+    if (this.isKey === key) return;
+    this.isKey = key;
+    this.sync();
+  }
+
+  private sync(): void {
+    const { isKey } = this;
     const base = `md-yaml-scalar md-yaml-${frontmatterValueType(this.node)}`;
     const className = isKey ? `${base} md-yaml-key` : base;
     if (this.dom.className !== className) this.dom.className = className;
@@ -280,14 +326,10 @@ class ScalarView implements PropertyView {
   ignoreMutation(mutation: ViewMutationRecord): boolean {
     return mutation.type === 'attributes' && mutation.target === this.dom;
   }
-
-  destroy(): void {
-    this.forget(this);
-  }
 }
 
 /** A property owns its type button and keeps the value's native editable view. */
-class EntryView implements PropertyView {
+class EntryView implements BlockView {
   readonly dom: HTMLDivElement;
   private readonly button: HTMLButtonElement;
   readonly contentDOM?: HTMLElement;
@@ -296,21 +338,18 @@ class EntryView implements PropertyView {
   private readonly icon: SVGSVGElement;
   private readonly indexBadge?: SequenceIndexBadge;
   private control: RegisteredControl = unregisteredControl;
-  private inFlowState = false;
+  private inFlow: boolean | undefined;
   private destroyed = false;
 
   /** Mount a property or item and register its button while the structured editor is available. */
-  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly forget: (node: PropertyView) => void, private readonly editor?: KagamiMD, private readonly value?: PropertyView) {
+  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly views: PropertyViews, private readonly editor?: KagamiMD, private readonly value?: BlockView) {
     const doc = view.dom.ownerDocument;
     this.dom = doc.createElement('div');
     this.dom.className = node.type === schema.nodes.yamlPair ? 'md-yaml-property' : 'md-yaml-item';
-    this.mount = this.dom.appendChild(doc.createElement('span'));
-    this.mount.className = 'md-yaml-type';
-    this.mount.contentEditable = 'false';
-    this.button = this.mount.appendChild(doc.createElement('button'));
-    this.button.type = 'button';
-    this.button.className = 'frontmatter-type-button';
-    this.icon = this.button.appendChild(propertyIcon(doc, ''));
+    const control = createEntryButton(this.dom, this.valueNode);
+    this.mount = this.dom.appendChild(control.mount);
+    this.button = control.button;
+    this.icon = control.icon;
     this.entry = this.dom.appendChild(doc.createElement('div'));
     const content = this.entry;
     content.className = 'md-yaml-entry-content';
@@ -348,16 +387,22 @@ class EntryView implements PropertyView {
     this.button.onkeydown = event => {
       if (!view.isDestroyed && routeHistoryKey(view, event)) event.stopPropagation();
     };
+    this.button.setAttribute('aria-label', value ? 'Item actions' : 'Property actions');
     registerBlockView(node, this);
+    views.controls.add(this);
+    const pos = getPos();
+    if (pos !== undefined) {
+      const at = view.state.doc.resolve(pos);
+      this.place(isFlowCollection(at.parent), at.index());
+    }
     this.sync();
   }
 
   get brush(): boolean {
-    if (this.inFlowState && this.valueNode.type === schema.nodes.yamlScalar) return false;
-    return !this.inFlowState;
+    return !this.inFlow;
   }
   get box(): HTMLElement | undefined {
-    return this.inFlowState ? undefined : this.dom;
+    return this.inFlow ? undefined : this.dom;
   }
 
   /** Return the entry capsule DOM element for `BlockSelection` masks even when wrapping a flow boolean. */
@@ -393,8 +438,7 @@ class EntryView implements PropertyView {
   /** A collapsed body or a YAML draft suspends structured controls, even while their DOM stays mounted. */
   private isControlEligible(): boolean {
     if (this.destroyed || this.view.isDestroyed) return false;
-    const session = frontmatterKey.getState(this.view.state);
-    return !(session && (session.collapsed || session.source !== null));
+    return structured(this.view.state);
   }
 
   /** Issue a new ID for this structured editing session. */
@@ -411,14 +455,25 @@ class EntryView implements PropertyView {
   update(node: Node, decorations: readonly Decoration[], inner: DecorationSource): boolean {
     if (node.type !== this.node.type || this.value?.update && !this.value.update(node, decorations, inner))
       return false;
+    const previous = this.valueNode;
+    if (!this.value && node.content !== this.node.content) this.views.parents.add(this);
     this.node = node;
-    this.sync();
+    if (previous !== this.valueNode) setEntryValue(this.dom, this.icon, this.valueNode);
     return true;
   }
 
-  /** Retire hidden controls and refresh the entry's layout, value icon and accessible name. */
+  /** A changed pair may reuse a scalar without updating it. */
+  syncChildren(): void {
+    const key = this.entry.firstElementChild && nodeView(this.entry.firstElementChild);
+    const value = this.entry.lastElementChild && nodeView(this.entry.lastElementChild);
+    if (key instanceof ScalarView) key.setKey(true);
+    if (value instanceof ScalarView) value.setKey(false);
+  }
+
+  /** Retire controls when the property sheet is hidden. */
   sync(): void {
-    const eligible = this.isControlEligible();
+    // The EditorView has no docView yet during the initial node view construction.
+    const eligible = structured(this.view.state);
     if (!eligible && this.control !== unregisteredControl) {
       this.control.dispose();
       this.control = unregisteredControl;
@@ -426,34 +481,21 @@ class EntryView implements PropertyView {
       this.control = this.registerControl();
     }
     this.button.disabled = !eligible || !this.view.editable;
-    const pos = this.getPos();
-    const resolved = pos !== undefined && pos <= this.view.state.doc.content.size
-      ? this.view.state.doc.resolve(pos)
-      : null;
-    const inFlow = resolved !== null && isFlowCollection(resolved.parent);
-    this.inFlowState = inFlow;
-    if (inFlow) delete this.dom.dataset.blockBox;
-    else this.dom.dataset.blockBox = this.node.type.name;
-    this.dom.dataset.inFlow = String(inFlow);
-    if (this.indexBadge) {
-      this.indexBadge.dom.hidden = inFlow;
-      if (!inFlow && resolved !== null) {
-        const numberText = String(resolved.index() + 1);
-        if (this.indexBadge.label.textContent !== numberText) {
-          this.indexBadge.label.textContent = numberText;
-        }
-      }
+  }
+
+  /** Flow and the one-based item number belong to the enclosing collection. */
+  place(inFlow: boolean, index: number): void {
+    if (this.inFlow !== inFlow) {
+      this.inFlow = inFlow;
+      if (inFlow) delete this.dom.dataset.blockBox;
+      else this.dom.dataset.blockBox = this.node.type.name;
+      this.dom.dataset.inFlow = String(inFlow);
+      if (this.indexBadge) this.indexBadge.dom.hidden = inFlow;
     }
-    const kind = entryValueKind(this.valueNode);
-    this.dom.dataset.valueKind = kind;
-    const type = frontmatterValueType(this.valueNode);
-    this.dom.dataset.valueType = type;
-    if (this.icon.dataset.type !== type) {
-      this.icon.dataset.type = type;
-      this.icon.innerHTML = frontmatterTypeIcons[type];
+    if (this.indexBadge && !inFlow) {
+      const label = String(index + 1);
+      if (this.indexBadge.label.textContent !== label) this.indexBadge.label.textContent = label;
     }
-    const label = this.node.type === schema.nodes.yamlPair ? 'Property actions' : 'Item actions';
-    if (this.button.getAttribute('aria-label') !== label) this.button.setAttribute('aria-label', label);
   }
 
   stopEvent(event: Event): boolean {
@@ -468,23 +510,28 @@ class EntryView implements PropertyView {
   }
   destroy(): void {
     this.destroyed = true;
+    // Replacing members can shift retained siblings without changing the count.
+    // A block sequence owns its content DOM until its entries are detached.
+    const owner = this.indexBadge && this.dom.parentNode && nodeView(this.dom.parentNode);
+    if (owner instanceof CollectionView && this.views.controls.has(owner)) this.views.parents.add(owner);
     this.control.dispose();
     this.value?.destroy?.();
     this.button.onclick = null;
     this.button.onkeydown = null;
-    this.forget(this);
+    this.views.controls.delete(this);
+    this.views.parents.delete(this);
   }
 }
 
 /** An append button follows the ordered children without becoming one of them. */
-class CollectionView implements PropertyView {
+class CollectionView implements BlockView {
   readonly dom: HTMLDivElement;
   private readonly footer: HTMLDivElement;
   readonly contentDOM: HTMLDivElement;
   private readonly button: HTMLButtonElement;
   private readonly seq: ChildSequence;
 
-  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly forget: (node: PropertyView) => void) {
+  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly views: PropertyViews) {
     const doc = view.dom.ownerDocument;
     this.dom = doc.createElement('div');
     this.dom.className = node.type === schema.nodes.yamlMapping ? 'md-yaml-map' : 'md-yaml-array';
@@ -513,6 +560,7 @@ class CollectionView implements PropertyView {
     };
     this.seq = { content: this.contentDOM, trailing: this.footer };
     registerNodeView(this);
+    views.controls.add(this);
     this.sync();
   }
 
@@ -528,10 +576,25 @@ class CollectionView implements PropertyView {
   }
   update(node: Node): boolean {
     if (node.type !== this.node.type) return false;
+    const layout = isFlowCollection(node) !== isFlowCollection(this.node);
+    const count = node.childCount !== this.node.childCount;
+    if (layout || count && node.type === schema.nodes.yamlSequence && !isFlowCollection(node))
+      this.views.parents.add(this);
     this.node = node;
-    this.sync();
+    if (layout || count) this.sync();
     return true;
   }
+
+  /** Only direct children can change index or inherit a change in layout. */
+  syncChildren(): void {
+    const flow = isFlowCollection(this.node);
+    let index = 0;
+    for (let child = this.contentDOM.firstElementChild; child; child = child.nextElementSibling) {
+      const entry = nodeView(child);
+      if (entry instanceof EntryView) entry.place(flow, index++);
+    }
+  }
+
   sync(): void {
     this.button.disabled = !this.view.editable;
     const flow = isFlowCollection(this.node);
@@ -561,19 +624,20 @@ class CollectionView implements PropertyView {
   destroy(): void {
     this.button.onclick = null;
     this.button.onkeydown = null;
-    this.forget(this);
+    this.views.controls.delete(this);
+    this.views.parents.delete(this);
   }
 }
 
 /** A boolean is one atomic value. It has no hidden text field or separate UI state. */
-class BooleanView implements PropertyView {
+class BooleanView implements BlockView {
   readonly dom: HTMLDivElement;
   readonly selectionTarget = null;
   readonly brush = false;
   private readonly marker: HTMLSpanElement;
   private readonly checkbox: HTMLInputElement;
 
-  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly forget: (node: PropertyView) => void) {
+  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly views: PropertyViews) {
     const doc = view.dom.ownerDocument;
     this.dom = doc.createElement('div');
     this.dom.className = 'md-yaml-scalar md-yaml-boolean';
@@ -594,6 +658,7 @@ class BooleanView implements PropertyView {
       if (!view.isDestroyed && routeHistoryKey(view, event)) event.stopPropagation();
     };
     registerNodeView(this);
+    views.controls.add(this);
     this.sync();
   }
 
@@ -624,6 +689,6 @@ class BooleanView implements PropertyView {
       this.checkbox.onmousedown =
       this.checkbox.onkeydown =
         null;
-    this.forget(this);
+    this.views.controls.delete(this);
   }
 }

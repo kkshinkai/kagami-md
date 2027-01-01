@@ -11,9 +11,7 @@ import { codes } from '../kernel/utils/symbol/index.js';
 // ATX headings and cells cannot open blocks. Empty-field placement belongs to the unparser.
 import { edgeMarkCode } from '../constructs/text/edge-mark.js';
 
-import { Parser } from './parse.js';
-
-let parser: Parser | undefined;
+import type { Parser } from './parse.js';
 
 /** ZWSP edge mark: The kinds of text that have a mark. */
 export type EdgeMarkKind = 'paragraph' | 'atxHeading' | 'tableCell';
@@ -31,6 +29,8 @@ export interface EdgeMarkPlace {
  * ZWSP edge mark: Whether the unparser writes a mark before `text`, the text of a block of
  * `kind`, so that it reads back.
  *
+ * @param parser
+ *   The field reader of the document.
  * @param text
  *   Text of a block.
  * @param kind
@@ -40,7 +40,7 @@ export interface EdgeMarkPlace {
  * @returns
  *   Whether a mark is written.
  */
-export function needsEdgeMark(text: string, kind: EdgeMarkKind, also?: EdgeMarkPlace): boolean {
+export function needsEdgeMark(parser: Parser, text: string, kind: EdgeMarkKind, also?: EdgeMarkPlace): boolean {
   const place = also || {};
   let start = 0;
 
@@ -71,7 +71,7 @@ export function needsEdgeMark(text: string, kind: EdgeMarkKind, also?: EdgeMarkP
   // spaces only. Check each suffix required by needs(Z r), never predict block openings.
   do {
     const source = text.slice(start);
-    const result = (parser ??= new Parser({ target: 'editor' })).transduce(
+    const result = parser.transduce(
       source,
       {
         phrasing: 'paragraph',

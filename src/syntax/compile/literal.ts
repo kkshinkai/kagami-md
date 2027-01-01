@@ -10,6 +10,7 @@ import {
   HTMLBlockSyntax,
   LiteralBlockSyntax,
   MathBlockSyntax,
+  ExpressionBlockSyntax,
   RawFrontMatterSyntax,
 } from '../syntax/block.js';
 import type { Token } from '../types/index.js';
@@ -76,7 +77,7 @@ export function endLiteral(context: CompileContext, node: Literal, token: Token)
   let cut = false;
   if (node instanceof FencedCodeBlockSyntax)
     cut = token._literalFinalBlankLine === true && node.spelling.fence.closingFence === null;
-  else if (node instanceof MathBlockSyntax)
+  else if (node instanceof MathBlockSyntax || node instanceof ExpressionBlockSyntax)
     cut = token._literalFinalBlankLine === true && node.spelling.closingFence === null;
   else if (node instanceof HTMLBlockSyntax) cut = token.end.offset !== context.source.length;
   if (state.ending && cut) append(context, node, state.ending, '\n');

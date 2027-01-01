@@ -34,6 +34,7 @@ import {
   ListItemSyntax,
   LiteralBlockSyntax,
   MathBlockSyntax,
+  ExpressionBlockSyntax,
   OrderedListSyntax,
   ParagraphSyntax,
   RawFrontMatterSyntax,
@@ -67,6 +68,7 @@ import {
   InlineSyntax,
   InlineLinkSyntax,
   InlineMathSyntax,
+  InlineExpressionSyntax,
   LinkSyntax,
   RawHTMLSyntax,
   ReferenceImageSyntax,
@@ -180,6 +182,9 @@ export function createConfig(
       codeIndented: opener(codeFlow),
       codeText: opener(codeText),
       codeTextData: onenterdata,
+      expressionFlow: opener(expressionFlow),
+      expressionText: opener(expressionText),
+      expressionTextData: onenterdata,
       data: onenterdata,
       definition: opener(definition),
       definitionDestination: onenterdefinitiondestination,
@@ -245,6 +250,14 @@ export function createConfig(
       codeTextPadding: onexitcodetextpadding,
       codeTextSequence: onexitcodetextsequence,
       codeTextTableEscape: onexittablepipeescape,
+      expressionFlow: closer(),
+      expressionFlowFence: onexitcodefencedfence,
+      expressionFlowFenceSequence: onexitcodefencedfencesequence,
+      expressionFlowValue: onexitcodeflowvalue,
+      expressionText: closer(),
+      expressionTextData: onexitexpressiondata,
+      expressionTextSequence: onexitexpressionsequence,
+      expressionTextPadding: onexitcodetextpadding,
       data: onexitdata,
       definition: closer(),
       definitionDestination: onexitdefinitionfield,
@@ -305,10 +318,9 @@ export function createConfig(
   return config;
 }
 
-/** The configuration and handler state retained by one compiler. */
+/** A compiler retains its configuration. Each reading owns its handler state. */
 class TreeCompiler {
   readonly config: Config;
-  readonly data: CompileData = {};
 
   constructor(
     readonly settings: Options,
@@ -329,13 +341,18 @@ class TreeCompiler {
    *   Syntax tree.
    */
   compile(events: Array<Event>, value: string): DocumentSyntax | Fragment {
-    const { settings, config, data, localDefinitions, authoredParagraph } = this;
+    const { settings, config, localDefinitions, authoredParagraph } = this;
+    const data: CompileData = {};
     const document = new DocumentSyntax();
     document.spelling = { start: 0, end: 0 };
     let tree: DocumentSyntax = document;
     const context: CompileContext.Shared = {
       target: settings.target,
+      frontmatterReference: settings.frontmatterReference,
+      // ZWSP edge mark: retain the field reader for file candidates.
+      fileParser: settings.fileParser,
       source: value,
+      preserveNUL: settings.preserveNUL === true,
       phrasingBlocks: Boolean(settings.phrasingBlocks),
       authoredParagraph,
       stack: [tree],
@@ -349,8 +366,6 @@ class TreeCompiler {
     };
     const listStack: Array<number> = [];
     let index = -1;
-
-    data.lineEnding = undefined;
 
     // Kagami: the text of a field has no block around it; its nodes are made
     // in a fragment, as a string’s are.
@@ -442,11 +457,6 @@ class TreeCompiler {
     }
 
     finishNode(tree);
-    data.prefixStart = undefined;
-    data.blankStart = undefined;
-    data.lastBlankStart = undefined;
-    data.containerDepth = undefined;
-    data.containerPrefixes = undefined;
 
     new ReferenceQuestions(events).fields(tree);
     return tree;
@@ -1018,7 +1028,7 @@ function exit(
 function resume(this: CompileContext): string {
   const fragment = this.stack.pop();
   assert(fragment instanceof Fragment, 'expected buffered fragment');
-  return toString(fragment, this.source);
+  return toString(fragment, this.source, this.preserveNUL);
 }
 //
 // Handlers.
@@ -1250,18 +1260,22 @@ function onexitcodefencedfencemeta(this: CompileContext, token: Token): undefine
 function onexitcodefencedfence(this: CompileContext, token: Token): undefined {
   const node = this.stack[this.stack.length - 1];
   assert(
-    node && (node instanceof FencedCodeBlockSyntax || node instanceof MathBlockSyntax),
+    node && (node instanceof FencedCodeBlockSyntax || node instanceof MathBlockSyntax || node instanceof ExpressionBlockSyntax),
     'expected code'
   );
   if (!this.data.literal) {
     beginLiteral(this, token, true);
+    const whitespace = this.data.whitespace;
+    if (node instanceof ExpressionBlockSyntax && whitespace && whitespace.end.offset === token.end.offset) {
+      node.spelling.whitespaceAfterFence = written(this, whitespace);
+    }
   }
 }
 function onexitcodefencedfencesequence(this: CompileContext, token: Token): undefined {
   const node = this.stack[this.stack.length - 1];
   assert(node, 'expected node on stack');
   assert(
-    node instanceof FencedCodeBlockSyntax || node instanceof MathBlockSyntax,
+    node instanceof FencedCodeBlockSyntax || node instanceof MathBlockSyntax || node instanceof ExpressionBlockSyntax,
     'expected code on stack'
   );
   const fence = node instanceof FencedCodeBlockSyntax ? node.spelling.fence : node.spelling;
@@ -1280,7 +1294,7 @@ function onexitcodeflowvalue(this: CompileContext, token: Token): undefined {
   const node = this.stack[this.stack.length - 1];
   assert(node, 'expected node on stack');
   assert(
-    node instanceof CodeBlockSyntax || node instanceof MathBlockSyntax,
+    node instanceof CodeBlockSyntax || node instanceof MathBlockSyntax || node instanceof ExpressionBlockSyntax,
     'expected code on stack'
   );
   literalValue(this, node, token);
@@ -1739,6 +1753,7 @@ function onexitlineending(this: CompileContext, token: Token): undefined {
   if (
     context instanceof CodeSpanSyntax ||
     context instanceof InlineMathSyntax ||
+    context instanceof InlineExpressionSyntax ||
     context instanceof RawHTMLSyntax ||
     context instanceof HTMLCommentSyntax ||
     context instanceof HTMLImageSyntax ||
@@ -1753,6 +1768,8 @@ function onexitlineending(this: CompileContext, token: Token): undefined {
       context.code += ' ';
     } else if (context instanceof InlineMathSyntax) {
       context.math += ' ';
+    } else if (context instanceof InlineExpressionSyntax) {
+      context.source += ' ';
     }
 
     return;
@@ -1817,6 +1834,7 @@ function onexitlinetrivia(this: CompileContext, token: Token): undefined {
     node instanceof Fragment ||
     node instanceof CodeSpanSyntax ||
     node instanceof InlineMathSyntax ||
+    node instanceof InlineExpressionSyntax ||
     node instanceof RawHTMLSyntax ||
     node instanceof HTMLCommentSyntax ||
     node instanceof HTMLImageSyntax ||
@@ -1844,7 +1862,7 @@ function onexitresourceseparator(this: CompileContext, token: Token): undefined 
 }
 function onexittablepipeescape(this: CompileContext, token: Token): undefined {
   const node = this.stack[this.stack.length - 1];
-  assert(node && node instanceof CodeSpanSyntax, 'expected code span');
+  assert(node instanceof CodeSpanSyntax || node instanceof InlineExpressionSyntax, 'expected a literal span');
   node.children.push(
     new TriviaTokenSyntax('tablePipeEscape', point(token.start), point(token.end))
   );
@@ -2052,17 +2070,31 @@ function onexitcodetextsequence(this: CompileContext, token: Token): undefined {
     );
   }
 }
+function onexitexpressiondata(this: CompileContext, token: Token): undefined {
+  onexitdata.call(this, token);
+  const node = this.stack[this.stack.length - 1];
+  assert(node instanceof InlineExpressionSyntax, 'expected an expression');
+  node.source += this.sliceSerialize(token);
+}
+function onexitexpressionsequence(this: CompileContext, token: Token): undefined {
+  const node = this.stack[this.stack.length - 1];
+  assert(node instanceof InlineExpressionSyntax, 'expected an expression');
+  const braces = new DelimiterTokenSyntax('braceString', point(token.start), point(token.end));
+  if (braces.start === node.start) node.openingBraces = braces;
+  else node.closingBraces = braces;
+}
 function onexitcodetextpadding(this: CompileContext, token: Token): undefined {
   const node = this.stack[this.stack.length - 1];
   assert(node, 'expected node on stack');
-  assert(node instanceof CodeSpanSyntax, 'expected inline code on stack');
+  assert(node instanceof CodeSpanSyntax || node instanceof InlineExpressionSyntax, 'expected a literal span');
+  const padding = node instanceof CodeSpanSyntax ? 'codeSpanPadding' : 'inlineExpressionPadding';
   const range = { start: point(token.start), end: point(token.end) };
 
   // Padding is trivia in the sequence; a padded line ending is trivia too.
   node.children.push(
     token.start.line !== token.end.line
       ? new TriviaTokenSyntax('lineEnding', range.start, range.end)
-      : new TriviaTokenSyntax('codeSpanPadding', range.start, range.end)
+      : new TriviaTokenSyntax(padding, range.start, range.end)
   );
 }
 function onexitsequence(this: CompileContext, token: Token): undefined {
@@ -2468,6 +2500,20 @@ function codeFlow(token: Token): CodeBlockSyntax {
   const node = new IndentedCodeBlockSyntax();
   node.spelling = blockSpelling(token);
   return node;
+}
+function expressionFlow(token: Token): ExpressionBlockSyntax {
+  const node = new ExpressionBlockSyntax();
+  node.spelling = {
+    ...blockSpelling(token),
+    fence: '',
+    whitespaceAfterFence: '',
+    closingFence: null,
+    spacesBeforeClosingFence: 0,
+  };
+  return node;
+}
+function expressionText(): InlineExpressionSyntax {
+  return new InlineExpressionSyntax();
 }
 function codeText(): CodeSpanSyntax {
   return new CodeSpanSyntax();

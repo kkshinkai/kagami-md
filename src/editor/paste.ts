@@ -13,13 +13,12 @@ import { type EditorState, NodeSelection, Selection, TextSelection, type Transac
 import { fieldSource } from '../parse/field.js';
 import { Source } from '../source/index.js';
 import { isolateHistory } from '../state/history.js';
-import { getParser } from '../state/parser.js';
 import { BlockSelection } from '../state/selection.js';
 import { insert, join, remove, replace, split, update, wrap } from '../transform/transform.js';
 import { hasClipboardSlice, isInsideCarriedField, readCarriedTree } from '../types/annotations.js';
 import { type Alignment, alignment } from '../types/schema.js';
 import { defaultUnparseOptions, unparseSlice } from '../unparse/unparse.js';
-import { adaptToYAMLTarget, classifyYAMLSlice, isYAMLCodeBlock, peelOpenWrapperSlice, type YAMLAdaptOptions, type YAMLSlice, yamlSliceToBody, type YAMLTarget } from '../unparse/yamltransfer.js';
+import { classifyYAMLSlice, isYAMLCodeBlock, peelOpenWrapperSlice, yamlSliceToBody, type YAMLTarget, YAMLTargetAdapter } from '../unparse/yamltransfer.js';
 
 /** Insert a clipboard slice, preserving the destination's structural ownership. */
 export function paste(state: EditorState, content: Slice, html = '', plainText?: string): Transaction | null {
@@ -50,22 +49,10 @@ function finishPaste(tr: Transaction): Transaction {
 }
 
 /** Classify a pasted slice for YAML containers and close open edges after peeling outer wrappers. */
-function closedYAMLSlice(content: Slice): { readonly classified: YAMLSlice; readonly closed: Slice; } {
-  const classified = classifyYAMLSlice(content);
-  const closed = classified.kind === 'entries'
+export function closedYAMLSlice(content: Slice, classified = classifyYAMLSlice(content)): Slice {
+  return classified.kind === 'entries'
     ? new Slice(classified.entries, 0, 0)
     : closeSlice(peelOpenWrapperSlice(content), 0, 0);
-  return { classified, closed };
-}
-
-/** Build `adaptToYAMLTarget` options bound to the active parser and unparser around `state.selection.$from`. */
-function yamlPasteAdaptOptions(state: EditorState): YAMLAdaptOptions {
-  const options = Source.get(state).options;
-  const contextPos = state.selection.$from;
-  return {
-    parser: getParser(state),
-    blockText: sourceNode => unparseSlice(new Slice(Fragment.from(sourceNode), 0, 0), contextPos, options),
-  };
 }
 
 /** Handle clipboard pastes targeting a YAML front matter node across scalar, boolean, and block selections. */
@@ -79,18 +66,18 @@ function pasteIntoYAML(state: EditorState, content: Slice, plainText?: string): 
   ) {
     return pasteIntoYAMLScalar(state, selection, content, plainText);
   }
-  const { closed } = closedYAMLSlice(content);
+  const closed = closedYAMLSlice(content);
   if (closed.size === 0) return null;
-  const adaptOptions = yamlPasteAdaptOptions(state);
+  const adapter = new YAMLTargetAdapter(selection.$from, Source.get(state).options);
   if (
     selection instanceof NodeSelection &&
     selection.node.type === yamlScalar &&
     selection.node.attrs.tag === 'boolean'
   ) {
-    return pasteIntoBooleanScalar(state, selection, closed.content.content, adaptOptions);
+    return pasteIntoBooleanScalar(state, selection, closed.content.content, adapter);
   }
   if (selection instanceof BlockSelection) {
-    return pasteIntoYAMLBlockSelection(state, selection, closed.content.content, adaptOptions);
+    return pasteIntoYAMLBlockSelection(state, selection, closed.content.content, adapter);
   }
   return null;
 }
@@ -104,18 +91,15 @@ function pasteIntoYAMLScalar(
 ): Transaction | null {
   const placeholder = emptyYAMLPlaceholder(selection);
   if (placeholder !== null) {
-    const { classified, closed } = closedYAMLSlice(content);
+    const classified = classifyYAMLSlice(content);
+    const closed = closedYAMLSlice(content, classified);
     if (
       classified.kind === 'entries' ||
       (closed.size > 0 && closed.content.content.every(isYAMLCodeBlock))
     ) {
+      const adapter = new YAMLTargetAdapter(selection.$from, Source.get(state).options);
       if (placeholder.kind === 'value') {
-        const adapted = adaptToYAMLTarget(
-          closed.content.content,
-          'value',
-          state.schema,
-          yamlPasteAdaptOptions(state),
-        );
+        const adapted = adapter.adapt(closed.content.content, 'value');
         const valueNode = adapted.kind === 'value'
           ? adapted.node
           : (adapted.nodes.length > 0 ? state.schema.nodes.yamlMapping.create(null, adapted.nodes) : null);
@@ -125,12 +109,7 @@ function pasteIntoYAMLScalar(
         transaction.setSelection(Selection.near(transaction.doc.resolve(placeholder.from), 1));
         return finishPaste(transaction);
       }
-      const adapted = adaptToYAMLTarget(
-        closed.content.content,
-        placeholder.target,
-        state.schema,
-        yamlPasteAdaptOptions(state),
-      );
+      const adapted = adapter.adapt(closed.content.content, placeholder.target);
       if (adapted.nodes.length === 0) return null;
       const transaction = isolateHistory(state.tr);
       BlockSelection.create(state.doc, placeholder.from, placeholder.to)
@@ -151,7 +130,7 @@ function pasteIntoBooleanScalar(
   state: EditorState,
   selection: NodeSelection,
   nodes: readonly Node[],
-  adaptOptions: YAMLAdaptOptions,
+  adapter: YAMLTargetAdapter,
 ): Transaction {
   const { yamlMapping, yamlPair, yamlSequence } = state.schema.nodes;
   const parent = selection.$from.parent;
@@ -159,7 +138,7 @@ function pasteIntoBooleanScalar(
   let target: YAMLTarget = 'mapping';
   if (parent.type === yamlPair) target = 'value';
   else if (parent.type === yamlSequence) target = 'sequence';
-  const adapted = adaptToYAMLTarget(nodes, target, state.schema, adaptOptions);
+  const adapted = adapter.adapt(nodes, target);
   const transaction = isolateHistory(state.tr);
   switch (adapted.kind) {
     case 'value':
@@ -190,12 +169,12 @@ function pasteIntoYAMLBlockSelection(
   state: EditorState,
   selection: BlockSelection,
   nodes: readonly Node[],
-  adaptOptions: YAMLAdaptOptions,
+  adapter: YAMLTargetAdapter,
 ): Transaction {
   const target: YAMLTarget = selection.$from.parent.type === state.schema.nodes.yamlSequence
     ? 'sequence'
     : 'mapping';
-  const adapted = adaptToYAMLTarget(nodes, target, state.schema, adaptOptions);
+  const adapted = adapter.adapt(nodes, target);
   const transaction = isolateHistory(state.tr);
   selection.replace(transaction, new Slice(Fragment.fromArray(adapted.nodes), 0, 0));
   return finishPaste(transaction);
@@ -305,7 +284,7 @@ class PasteContext {
  * Close a slice's sides to the given depths, filling each node that was open there with the
  * content its type requires, as prosemirror-view closes a pasted slice (its `closeSlice`).
  */
-export function closeSlice(slice: Slice, openStart: number, openEnd: number): Slice {
+function closeSlice(slice: Slice, openStart: number, openEnd: number): Slice {
   if (openStart < slice.openStart)
     slice = new Slice(closeRange(slice.content, -1, openStart, slice.openStart, 0, slice.openEnd), openStart, slice.openEnd);
   if (openEnd < slice.openEnd)

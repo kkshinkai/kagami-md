@@ -9,6 +9,7 @@ import { closeHistory } from 'prosemirror-history';
 import { Fragment, type Node, Slice } from 'prosemirror-model';
 import { type EditorState, TextSelection } from 'prosemirror-state';
 import type { EditorView, ViewMutationRecord } from 'prosemirror-view';
+import type { BlockView } from '../editor/blockview.js';
 import type { DOMNode } from '../editor/dom.js';
 import { routeHistoryKey } from '../editor/input.js';
 import { parseFrontMatter } from '../parse/parse.js';
@@ -19,13 +20,13 @@ import { replace } from '../transform/transform.js';
 import { schema } from '../types/schema.js';
 import { unparseYAMLBody } from '../unparse/yaml.js';
 import { type FrontmatterDraft, frontmatterKey, type FrontmatterSession } from './frontmatter.js';
-import { propertyIcon, type PropertyView } from './propertyview.js';
+import { propertyIcon } from './propertyview.js';
 import { YAMLSourceView } from './yamlsourceview.js';
 
 let contentId = 0;
 
 /** The property subtree stays mounted while its temporary source draft is edited. */
-export class FrontmatterView implements PropertyView {
+export class FrontmatterView implements BlockView {
   readonly dom: HTMLElement;
   private readonly header: HTMLDivElement;
   private readonly body: HTMLDivElement;
@@ -39,7 +40,7 @@ export class FrontmatterView implements PropertyView {
   private readonly errorMessage: HTMLDivElement;
   private source: YAMLSourceView | null = null;
 
-  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined, private readonly forget: (node: PropertyView) => void) {
+  constructor(private node: Node, readonly view: EditorView, private readonly getPos: () => number | undefined) {
     const doc = view.dom.ownerDocument;
     this.dom = doc.createElement('section');
     this.dom.className = 'md-frontmatter';
@@ -320,7 +321,7 @@ export class FrontmatterView implements PropertyView {
       mutation.type === 'attributes' && [this.dom, this.contentDOM, this.body].includes(mutation.target as HTMLElement);
   }
 
-  /** Detach DOM handlers and unregister the frontmatter view on teardown. */
+  /** Detach the header and close any mounted source editor. */
   destroy(): void {
     this.disclosure.onclick =
       this.sourceButton.onclick =
@@ -328,6 +329,5 @@ export class FrontmatterView implements PropertyView {
       this.header.onkeydown =
         null;
     this.closeSource();
-    this.forget(this);
   }
 }

@@ -6,7 +6,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Code, Construct, Effects, InitialConstruct, State, TokenizeContext } from '../../types/index.js';
-import { paragraphInterruptions } from '../bundle.js';
 import { table } from '../flow/gfm-table.js';
 import { factorySpace } from '../../kernel/factories/space/index.js';
 import { markdownLineEnding, markdownSpace } from '../../kernel/utils/character/index.js';
@@ -66,7 +65,7 @@ function initializeParagraphReactions(this: TokenizeContext, effects: Effects): 
     return effects.interrupt(
       self.parser.constructs.document,
       reacted,
-      effects.interrupt(paragraphInterruptions, reacted, checkTable)
+      effects.interrupt(self.parser.constructs.flow, reacted, checkTable)
     )(code);
   }
 

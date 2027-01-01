@@ -13,7 +13,7 @@ import { factorySpace } from '../../kernel/factories/space/index.js';
 import { markdownLineEnding, markdownSpace } from '../../kernel/utils/character/index.js';
 import { codes, types } from '../../kernel/utils/symbol/index.js';
 
-/** Parse a closing code or math fence after its optional indentation. */
+/** Parse a closing literal block fence after its optional indentation. */
 export function factoryClosingFence(
   effects: Effects,
   ok: State,

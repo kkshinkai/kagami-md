@@ -728,6 +728,8 @@ export interface TokenizeContext {
   _checkedConstruct?: Construct | undefined;
   /** Whether the current text chunk is owned by a GFM table cell. */
   _gfmTableCell?: boolean;
+  /** Last right-brace run of each width, known after an expression reaches the end of this field. */
+  _expressionClosers?: ReadonlyMap<number, number>;
   /** ZWSP edge mark: whether the current text chunk is the title of a callout, which has no mark. */
   _calloutTitle?: boolean;
   // To do: next major: remove `_gfmTableDynamicInterruptHack` (no longer

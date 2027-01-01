@@ -9,13 +9,11 @@ import { Fragment, type Node, type NodeType, Slice } from 'prosemirror-model';
 import { type EditorState, type Transaction } from 'prosemirror-state';
 import { Source } from '../source/index.js';
 import { isolateHistory } from '../state/history.js';
-import { getParser } from '../state/parser.js';
 import { type BlockRange, BlockSelection, blockStorageRange, commonBlockRange, isBlockRange, rootBlockSequences, type SelectableBlock, selectableBlocks, selectedBlocks } from '../state/selection.js';
-import type { Parser } from '../syntax/index.js';
 import { carrier, insert, remove, replace, split } from '../transform/transform.js';
 import { schema } from '../types/schema.js';
-import { type unparse, unparseSlice } from '../unparse/unparse.js';
-import { adaptToYAMLTarget, isYAMLTransferNode, yamlEntriesToCodeBlock } from '../unparse/yamltransfer.js';
+import type { unparse } from '../unparse/unparse.js';
+import { isYAMLTransferNode, yamlEntriesToCodeBlock, YAMLTargetAdapter } from '../unparse/yamltransfer.js';
 
 /** Candidate drop slot resolved against a document's selectable block tree. */
 export interface DropIntent {
@@ -55,7 +53,6 @@ function yamlDropPayload(
   payload: readonly SelectableBlock[],
   targetParent: Node,
   options: unparse.Options,
-  parser: Parser,
 ): Fragment {
   const documentSchema = doc.type.schema;
   const { yamlMapping, yamlSequence } = documentSchema.nodes;
@@ -63,11 +60,8 @@ function yamlDropPayload(
     const target = targetParent.type === yamlSequence ? 'sequence' : 'mapping';
     const nodes: Node[] = [];
     for (const block of payload) {
-      const adapted = adaptToYAMLTarget([block.node], target, documentSchema, {
-        parser,
-        blockText: node => unparseSlice(new Slice(Fragment.from(node), 0, 0), doc.resolve(block.from), options),
-      });
-      nodes.push(...adapted.nodes);
+      const adapter = new YAMLTargetAdapter(doc.resolve(block.from), options);
+      nodes.push(...adapter.adapt([block.node], target).nodes);
     }
     return Fragment.fromArray(nodes);
   }
@@ -255,7 +249,7 @@ function buildDroppedFragment(
   directList: boolean,
 ): Fragment {
   if (targetParent.type.isInGroup('yamlCollection') || blocks.some(block => isYAMLTransferNode(block.node))) {
-    return yamlDropPayload(state.doc, blocks, targetParent, Source.get(state).options, getParser(state));
+    return yamlDropPayload(state.doc, blocks, targetParent, Source.get(state).options);
   }
   const nodes: Node[] = [];
   let shellPos: number | null = null;

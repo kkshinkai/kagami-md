@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.0-alpha.9
+
+- Render inline and block formulas with `KagamiMD.Formula`.
+- Load custom TextMate grammars on demand for formulas and code blocks.
+- Support tags and wiki links as YAML front matter values.
+- Report whether block syntax is pending with `isPending()` and `onDidChangePending`.
+
 ## 0.0.0-alpha.8
 
 - Fix bugs and improve stability.

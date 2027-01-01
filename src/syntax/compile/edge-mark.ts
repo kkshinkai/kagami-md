@@ -10,7 +10,7 @@ import { HeadingSyntax, ParagraphSyntax, TableCellSyntax } from '../syntax/block
 import type { Token } from '../types/index.js';
 
 import type { CompileContext, Extension } from './types.js';
-import { needsEdgeMark, type EdgeMarkKind, type EdgeMarkPlace } from '../syntax/edge-mark.js';
+import type { EdgeMarkKind, EdgeMarkPlace } from '../syntax/edge-mark.js';
 
 declare module './types.js' {
   interface CompileData {
@@ -91,7 +91,8 @@ export function exitEdgeMark(
     }
   }
 
-  if (!needsEdgeMark(value.replace(/\r\n?/g, '\n'), kind, also)) {
+  // ZWSP edge mark: only a file reading can have a candidate.
+  if (!this.fileParser!.needsEdgeMark(value.replace(/\r\n?/g, '\n'), kind, also)) {
     const head = node.children[0];
 
     // The character is text, and text that touches it is one piece with it.

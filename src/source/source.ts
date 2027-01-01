@@ -9,8 +9,8 @@ import type { Node, Schema } from 'prosemirror-model';
 import { type EditorState, type EditorStateConfig, Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import { readBody } from '../parse/edges.js';
 import { parseBlock, parseFrontMatter, parseNode } from '../parse/parse.js';
-import { transactionChangedRanges } from '../state/changes.js';
-import { type BlockSyntax, BulletListSyntax, type DocumentSyntax, type FrontMatterSyntax, OrderedListSyntax, Parser, type ReferenceLabels, type VirtualFile } from '../syntax/index.js';
+import { type Changes, editStart, transactionChangedRanges } from '../state/changes.js';
+import { type BlockSyntax, BulletListSyntax, type DocumentSyntax, type FrontMatterSyntax, OrderedListSyntax, type ReferenceLabels, type VirtualFile } from '../syntax/index.js';
 import { schema } from '../types/schema.js';
 import type { unparse } from '../unparse/unparse.js';
 import { Closing } from '../unparse/unparsed.js';
@@ -30,8 +30,6 @@ interface InitializedDocument {
   readonly readings: ReadonlyMap<Node, ReferenceLabels>;
 }
 
-const defaultParser = new Parser({ target: 'editor' });
-
 /**
  * A state's source: the file as the document's units, current after every settled edit. An edit
  * is a dispatched transaction with the corrections appended to it; a document between them can be
@@ -45,14 +43,13 @@ export class Source {
     readonly options: unparse.Options,
     /** Current after every settled edit; never computed on reading. */
     readonly tree: RetainedDoc,
-    private readonly parser: Parser = defaultParser,
     private readonly revision: object = {},
     private readonly edits: readonly Transaction[] = [],
   ) {}
 
   /** The source of a document that has no file, written once. */
-  static write(doc: Node, properties: FileProperties, options: unparse.Options, parser: Parser = defaultParser): Source {
-    return new Source(doc, properties, options, sweepDocument(doc, properties, options).tree, parser);
+  static write(doc: Node, properties: FileProperties, options: unparse.Options): Source {
+    return new Source(doc, properties, options, sweepDocument(doc, properties, options).tree);
   }
 
   /** Whether every transaction of the edit has been swept. */
@@ -65,16 +62,21 @@ export class Source {
 
   /** Keep a document-changing transaction for the edit's settlement. */
   update(tr: Transaction): Source {
-    return tr.docChanged ? new Source(this.doc, this.properties, this.options, this.tree, this.parser, this.revision, this.edits.concat(tr))
+    return tr.docChanged ? new Source(this.doc, this.properties, this.options, this.tree, this.revision, this.edits.concat(tr))
       : this;
   }
 
+  /** The net edit from the last settled document through every correction. */
+  get changes(): Changes | undefined {
+    return this.settled ? undefined : transactionChangedRanges(this.edits);
+  }
+
   /** Sweep the edit's transactions together (private-docs/design/propagation.md#the-sweep). */
-  settle(): Source {
-    if (this.settled) return this;
+  settle(changes = this.changes): Source {
+    if (!changes) return this;
     const doc = this.edits[this.edits.length - 1]!.doc;
-    const swept = sweep(this, doc, transactionChangedRanges(this.edits));
-    return new Source(doc, this.properties, this.options, swept.tree, this.parser, swept.textChanged ? {} : this.revision, []);
+    const swept = sweep(this, doc, changes);
+    return new Source(doc, this.properties, this.options, swept.tree, swept.textChanged ? {} : this.revision, []);
   }
 
   /** Whether no edit between the two changed the file's text. */
@@ -89,13 +91,13 @@ export class Source {
   /** Expensive, and for the outside only (private-docs/design/near-red-green.md). */
   sourceToEditor(location: SourceLoc, assoc: -1 | 1 = 1): EditorLoc {
     this.checkSettled();
-    return new SourceMap(this.tree, this.options, this.parser).sourceToEditor(location, assoc);
+    return new SourceMap(this.tree, this.options).sourceToEditor(location, assoc);
   }
 
   /** Expensive, and for the outside only (private-docs/design/near-red-green.md). */
   editorToSource(location: EditorLoc, assoc: -1 | 1 = 1): SourceLoc {
     this.checkSettled();
-    return new SourceMap(this.tree, this.options, this.parser).editorToSource(location, assoc);
+    return new SourceMap(this.tree, this.options).editorToSource(location, assoc);
   }
 
   private checkSettled(): void {
@@ -121,7 +123,10 @@ export namespace Source {
           if (!initial) throw new RangeError('The state needs its initial source');
           return initial;
         },
-        apply: (tr, previous) => tr.getMeta(sourceKey) ? previous.settle() : previous.update(tr),
+        apply(tr, previous) {
+          const changes = settlement(tr);
+          return changes ? previous.settle(changes) : previous.update(tr);
+        },
       },
     });
   }
@@ -131,11 +136,16 @@ export namespace Source {
    * rounds and only the state owner knows when the last has run, so it settles the source after
    * the native loop, as `finishHistory` closes the edit's event.
    */
-  export function settle(state: EditorState): EditorState {
-    if (get(state).settled) return state;
-    const settled = state.apply(state.tr.setMeta(sourceKey, true).setMeta('addToHistory', false));
+  export function settle(state: EditorState, changes = get(state).changes, before = state): EditorState {
+    if (!changes) return state;
+    const settled = state.apply(state.tr.setMeta(sourceKey, changes).setMeta(editStart, before).setMeta('addToHistory', false));
     if (!get(settled).settled) throw new RangeError('The document changed while its edit was settled');
     return settled;
+  }
+
+  /** One mapping for every field that reads the corrected document. */
+  export function settlement(tr: Transaction): Changes | undefined {
+    return tr.getMeta(sourceKey);
   }
 
   /** Read the source field of an editor state. */
@@ -147,8 +157,8 @@ export namespace Source {
 }
 
 /** Read a file once, constructing its editor nodes and retained units together. */
-export function read(markdown: string, options: unparse.Options, parser: Parser = defaultParser): InitializedDocument {
-  const file = parser.parseFile(markdown);
+export function read(markdown: string, options: unparse.Options): InitializedDocument {
+  const file = options.parser.parseFile(markdown);
   return readSyntax(
     file.document,
     file.text,
@@ -157,18 +167,17 @@ export function read(markdown: string, options: unparse.Options, parser: Parser 
       endsWithLineEnding: file.endsWithLineEnding,
     }),
     options,
-    parser,
   );
 }
 
 /** Construct source and editor content from an existing file reading. */
-export function readSyntax(document: DocumentSyntax, text: string, schema: Schema, properties: FileProperties, options: unparse.Options, parser: Parser = defaultParser): InitializedDocument {
-  return new ReadContext(text, schema, parser).document(document, properties, options);
+export function readSyntax(document: DocumentSyntax, text: string, schema: Schema, properties: FileProperties, options: unparse.Options): InitializedDocument {
+  return new ReadContext(text, schema).document(document, properties, options);
 }
 
 /** The paired source and editor construction shares the syntax's ownership cuts. */
 class ReadContext {
-  constructor(readonly text: string, readonly schema: Schema, readonly parser: Parser) {}
+  constructor(readonly text: string, readonly schema: Schema) {}
 
   document(syntax: DocumentSyntax, properties: FileProperties, options: unparse.Options): InitializedDocument {
     const fields = new Map<Node, ReferenceLabels>();
@@ -199,7 +208,7 @@ class ReadContext {
     const from = syntax.firstChild?.start ?? syntax.end - syntax.trailing;
     const to = syntax.lastChild?.end ?? from;
     const tree = new RetainedDoc(this.text.slice(0, from), Sequence.of(units), this.text.slice(to));
-    const source = new Source(doc, properties, options, tree, this.parser);
+    const source = new Source(doc, properties, options, tree);
     return { doc, source, readings: fields };
   }
 

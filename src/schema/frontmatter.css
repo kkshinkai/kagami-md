@@ -330,6 +330,8 @@
 
 /* Leaf inline capsules (d = 0, 24px tall, R = 12px concentric with 18x18 button & 16x16 checkbox) */
 .markdown-editor :is(.md-yaml-item, .md-yaml-property)[data-in-flow='true'][data-value-kind='scalar'] {
+  /* The entry supplies the background. The tag still draws its icon. */
+  --editor-tag-bg: transparent;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -423,6 +425,16 @@
   min-width: 1ch;
   padding-inline: 1px;
   text-align: center;
+}
+
+/* The scalar sets the line height. A unitless height scales to zero with hidden
+   markers, so they cannot extend the line below the visible text's baseline. */
+.md-yaml-scalar :is(.md-meta, .md-yaml-quote-prefix) { line-height: 1; }
+
+/* Keep the literal apostrophe selectable in the same text field as the value. */
+.md-yaml-scalar:not([data-focused]) .md-yaml-quote-prefix {
+  color: transparent;
+  font-size: 0;
 }
 
 .md-yaml-key,
@@ -586,10 +598,6 @@
   background: color-mix(in srgb, var(--editor-menu-bg), var(--yaml-seed) 4.5%);
   color: var(--editor-text-color);
 }
-
-/* A zero-size prefix must not contribute a full inherited line-height strut. */
-.md-yaml-literal-prefix { line-height: 0; }
-.md-yaml-literal-prefix.md-revealed { line-height: inherit; }
 
 @media (max-width: 520px) {
   .markdown-editor .md-frontmatter { --yaml-key-width: 92px; }

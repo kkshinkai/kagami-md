@@ -5,11 +5,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Fragment, type Node } from 'prosemirror-model';
+import { Fragment, type Mark, type Node } from 'prosemirror-model';
 import { TextSelection, type Transaction } from 'prosemirror-state';
 import { type BindingSet } from '../parse/bindings.js';
 import { fieldSource, splitDestinationSpace } from '../parse/field.js';
-import { BlockSyntax, CalloutDeclarationSyntax, CalloutSyntax, CodeBlockSyntax, LinkReferenceDefinitionSyntax, LinkTitleStartSyntax, MathBlockSyntax, type Parser, TaskMarkerSyntax, type Transduction } from '../syntax/index.js';
+import { type BlockSyntax, CalloutDeclarationSyntax, CalloutSyntax, CodeBlockSyntax, ExpressionBlockSyntax, LinkReferenceDefinitionSyntax, LinkTitleStartSyntax, MathBlockSyntax, type Parser, TaskMarkerSyntax, type Transduction } from '../syntax/index.js';
 import { keepOuterFrames } from '../transform/frames.js';
 import { definitionReading, definitionShapes, quoteReading, type ReadingShapes, readingShapes } from '../transform/reading.js';
 import { reshapeBlocks } from '../transform/reshape.js';
@@ -112,7 +112,7 @@ class BlockSettlement {
 /** A container's final line ending can belong to its last descendant's framing. */
 function endsBeforeBreak(block: BlockSyntax, end: number): boolean {
   return block.resolve(end - 1).contentEnd < end ||
-    (block instanceof CodeBlockSyntax || block instanceof MathBlockSyntax) && block.content === '';
+    (block instanceof CodeBlockSyntax || block instanceof MathBlockSyntax || block instanceof ExpressionBlockSyntax) && block.content === '';
 }
 
 /** Re-read definition frames after their fields have established their string meaning. */
@@ -185,13 +185,13 @@ function refreshDefinitionMeaning(tr: Transaction, position: number): void {
 /** Read semantic characters from the marks already produced by string transduction. */
 function stringMeaning(node: Node): string {
   let value = '';
-  let entity: number | null = null;
+  let entity: Mark | null = null;
   const { nodes, marks } = node.type.schema;
   node.forEach(piece => {
     const reference = piece.marks.find(mark => mark.type === marks.characterReference);
     if (reference) {
-      if (entity !== reference.attrs.occurrence) value += reference.attrs.character;
-      entity = reference.attrs.occurrence;
+      if (!entity?.eq(reference)) value += reference.attrs.character;
+      entity = reference;
     } else {
       entity = null;
       if (piece.type === nodes.lineEnding) value += '\n';

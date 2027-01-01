@@ -9,6 +9,10 @@
  *
  * Derived from Lucide, https://lucide.dev. */
 
+import { referenceIcons } from '../frontmattericons.js';
+
+export { frontmatterValueTypeIcons } from '../frontmattericons.js';
+
 /** The mark of the present choice, as the content of a 24 by 24 SVG drawn in strokes. */
 export const check = '<path d="M20 6 9 17l-5-5" />';
 
@@ -38,16 +42,6 @@ export const calloutIcons = {
   caution: '<path d="M12 16h.01" /><path d="M12 8v4" /><path d="M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z" />',
 };
 
-/** Pictures for the six frontmatter value types in a property menu. */
-export const frontmatterValueTypeIcons = {
-  string: '<path d="M12 4v16" /><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /><path d="M9 20h6" />',
-  number: '<line x1="4" x2="20" y1="9" y2="9" /><line x1="4" x2="20" y1="15" y2="15" /><line x1="10" x2="8" y1="3" y2="21" /><line x1="16" x2="14" y1="3" y2="21" />',
-  boolean: '<circle cx="9" cy="12" r="3" /><rect width="20" height="14" x="2" y="5" rx="7" />',
-  null: '<path d="M5 12h14" />',
-  array: '<path d="M16 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-3" /><path d="M8 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h3" />',
-  object: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1" /><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1" />',
-};
-
 /** Pictures for menu actions and completion items. */
 export const icons = {
   alignLeft: '<path d="M21 5H3" /><path d="M15 12H3" /><path d="M17 19H3" />',
@@ -60,7 +54,7 @@ export const icons = {
   below: '<path d="M12 5v14" /><path d="m19 12-7 7-7-7" />',
   inlineFlow: '<rect width="8" height="8" x="3" y="8" rx="2" /><rect width="8" height="8" x="13" y="8" rx="2" />',
   quote: '<path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" /><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" />',
-  tag: frontmatterValueTypeIcons.number,
+  tag: referenceIcons.tag,
   page: '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" />',
   /** A row with a plus on the side it is added to. A column is the same picture turned. */
   rowAbove: '<rect x="4" y="13" width="16" height="6" rx="1" /><path d="M12 5v4M10 7h4" />',

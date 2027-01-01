@@ -142,7 +142,7 @@ const nodes = {
   yamlScalar: {
     group: 'yamlNode',
     content: 'text*',
-    marks: '',
+    marks: 'tag wikilink meta',
     whitespace: 'pre',
     defining: true,
     isolating: true,
@@ -295,6 +295,17 @@ const nodes = {
     code: true,
     defining: true,
     toDOM() { return ['div', { class: 'md-math-block', 'data-math-block': '' }, ['pre', ['code', 0]]]; },
+  } as NodeSpec,
+
+  /** Source of a fenced expression. The host owns its presentation. */
+  expressionBlock: {
+    group: 'block',
+    content: 'text*',
+    attrs: { spelling },
+    marks: '',
+    code: true,
+    defining: true,
+    toDOM() { return ['div', { class: 'md-expression-block' }, ['pre', { class: 'md-expression-source' }, ['code', 0]]]; },
   } as NodeSpec,
 
   /** Literal HTML, with the CommonMark start condition that opened the block. */
@@ -488,6 +499,13 @@ const marks = {
   highlight: { ...inline('md-highlight', 'highlight'), parseDOM: [{ tag: 'mark' }] } as MarkSpec,
   /** Inline math carries its literal formula. */
   inlineMath: inline('md-inline-math', 'inlineMath', { math: { default: '', validate: 'string' } }),
+  /** The mark spans the entire written expression, including both brace runs. */
+  inlineExpression: inline('md-inline-expression', 'inlineExpression', {
+    source: { default: '', validate: 'string' },
+    openingSize: { validate: 'number' },
+    bodyOffset: { validate: 'number' },
+    bodyGaps: { default: null, validate: 'object|null' },
+  }),
   /** A link with an authored destination and optional title. */
   inlineLink: {
     ...inline('md-inline-link', 'inlineLink', { destination, title }),
@@ -571,6 +589,8 @@ const marks = {
   pendingCodeFence: { ...inline('md-pending-code-fence md-pending-syntax', 'pendingCodeFence'), group: 'pending' },
   /** A math fence awaiting settlement. */
   pendingMathFence: { ...inline('md-pending-math-fence md-pending-syntax', 'pendingMathFence'), group: 'pending' },
+  /** An expression fence awaiting settlement. */
+  pendingExpressionFence: { ...inline('md-pending-expression-fence md-pending-syntax', 'pendingExpressionFence'), group: 'pending' },
   /** A list marker awaiting settlement. */
   pendingListMarker: { ...inline('md-pending-list-marker md-pending-syntax', 'pendingListMarker'), group: 'pending' },
   /** A heading marker awaiting settlement. */
@@ -607,13 +627,8 @@ const marks = {
   },
   /** An authored title opening at the end of a definition destination. */
   linkTitleStart: inline('md-link-title-start', 'linkTitleStart'),
-  /** Source delimiters concealed independently of the occurrence they belong to. */
-  meta: {
-    excludes: '',
-    inclusive: false,
-    meta: true,
-    toDOM() { return ['span', { class: 'md-meta', 'data-syntax': 'meta' }, 0]; },
-  } as MarkSpec,
+  /** Delimiters from different owners must not extend across their shared edge. */
+  meta: { ...inline('md-meta', 'meta'), meta: true },
 };
 
 /** Kagami's document schema. */

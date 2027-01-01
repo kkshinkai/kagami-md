@@ -5,9 +5,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { Attrs, MarkType, Node } from 'prosemirror-model';
+import type { Attrs, Node } from 'prosemirror-model';
 import { type EditorState, Plugin, PluginKey, TextSelection, type Transaction } from 'prosemirror-state';
-import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
+import type { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { decorateBlocks, updateBlockDecorations } from '../editor/decoration.js';
 import type { KagamiMD } from '../editor/editor.js';
 import { type LayoutSubscription, observeLayout } from '../editor/layout.js';
@@ -18,14 +18,28 @@ import { standIn } from '../editor/reveal.js';
 import { fieldSource, readField } from '../parse/field.js';
 import { walkInline } from '../parse/inline.js';
 import { BindingState } from '../state/bindings.js';
+import { startState } from '../state/changes.js';
 import { isolateHistory } from '../state/history.js';
 import { compositionState } from '../state/input.js';
+import { MarkRun } from '../state/markrun.js';
 import { normalizationKey } from '../state/normalization.js';
 import { getParser } from '../state/parser.js';
 import { CollapsedReferenceImageSyntax, HTMLImageSyntax, HTMLTagBlockSyntax, ImageSyntax, ShortcutReferenceImageSyntax, WikiEmbedSyntax } from '../syntax/index.js';
 
-const presentationKey = new PluginKey<DecorationSet>('image-widgets');
-let nextId = 0;
+/** Changes to one authored image since the last view publication. */
+interface ImageChange {
+  readonly before: string | null;
+  readonly after: ImageOccurrence | null;
+}
+
+/** Document coordinates live in the decoration tree. Only redrawn widgets need new content. */
+interface Images {
+  readonly decorations: DecorationSet;
+  readonly nextId: number;
+  readonly changes: ReadonlyMap<string, ImageChange>;
+}
+
+const presentationKey = new PluginKey<Images>('image-widgets');
 
 /** Present Markdown and HTML images while their source remains native document text. */
 export function image(): PluginDesc[] {
@@ -43,18 +57,27 @@ export interface ImageOccurrence {
   linked?: boolean;
 }
 
-/** Read Markdown image occurrences from the parser's marks, including nested images. */
-export function readImages(textblock: Node, start: number): ImageOccurrence[] {
-  const marks = textblock.type.schema.marks;
-  return readMarkedImages(textblock, start, [marks.inlineImage, marks.fullReferenceImage, marks.collapsedReferenceImage, marks.shortcutReferenceImage]);
-}
-
-/** The parser-owned HTML images shared by widgets and source concealment. */
-export function htmlImages(textblock: Node, start: number): ImageOccurrence[] {
+/** Read the requested images in opening order. A widget needs both kinds
+ * together, while source concealment and drag rendering use their own kinds. */
+export function readImages(textblock: Node, start: number, kind: 'markdown' | 'html' | 'all'): ImageOccurrence[] {
   const { nodes, marks } = textblock.type.schema;
-  const result = readMarkedImages(textblock, start, [marks.htmlImage]);
-  if (textblock.type === nodes.htmlTagBlock && textblock.attrs.tag === 'htmlImage' && textblock.attrs.destination) {
+  const result: ImageOccurrence[] = [];
+  if (kind !== 'markdown' && textblock.type === nodes.htmlTagBlock && textblock.attrs.tag === 'htmlImage' && textblock.attrs.destination) {
     result.push(readOccurrence(textblock.attrs, start, start + textblock.content.size));
+  }
+  const runs = MarkRun.read(textblock, type => {
+    if (type === marks.htmlImage) return kind !== 'markdown';
+    if (kind === 'html') return false;
+    return type === marks.inlineImage || type === marks.fullReferenceImage ||
+      type === marks.collapsedReferenceImage || type === marks.shortcutReferenceImage;
+  });
+  for (const run of runs) {
+    const occurrence = readOccurrence(run.mark.attrs, start + run.from, start + run.to);
+    if (!occurrence.src) continue;
+    run.forEach(child => {
+      if (child.marks.some(mark => isLinkMarkType(mark.type))) occurrence.linked = true;
+    });
+    result.push(occurrence);
   }
   return result;
 }
@@ -100,20 +123,25 @@ export function resizeImage(state: EditorState, from: number, to: number, width:
 }
 
 /** Image widgets and their gesture/resize lifetime belong to this plugin. */
-export function imagePresentation(editor?: KagamiMD): Plugin<DecorationSet> {
+export function imagePresentation(editor?: KagamiMD): Plugin<Images> {
   // Widgets are drawn before the plugin's view exists, so the attached view's presentation is made
   // on first use. A mounted view creates its own view-state plugins.
   let images: ImagePresentation | null = null;
   const attach = (view: EditorView) => images?.view === view ? images : images = new ImagePresentation(view, editor);
-  const drawWith = (node: Node, position: number, previous: DecorationSet) => draw(node, position, previous, attach, (id, occurrence) => images?.noteOccurrence(id, occurrence));
-  return new Plugin({
+  return new Plugin<Images>({
     key: presentationKey,
     state: {
-      init(_config, state) { return decorateBlocks(state.doc, drawWith); },
-      apply(tr, previous) { return updateBlockDecorations(previous, tr, drawWith); },
+      init(_config, state) {
+        return drawImages(state.doc, attach);
+      },
+      apply(tr, previous, before) {
+        if (!tr.docChanged) return previous;
+        const start = presentationKey.getState(startState(tr, before))!;
+        return drawImages(tr.doc, attach, { tr, previous, start });
+      },
     },
     props: {
-      decorations: state => presentationKey.getState(state) ?? null,
+      decorations: state => presentationKey.getState(state)?.decorations,
       handleDOMEvents: {
         click: (view, event) => attach(view).click(event),
         contextmenu: (view, event) => attach(view).contextmenu(event),
@@ -152,27 +180,48 @@ export function refreshImages(editor: KagamiMD): void {
   plugin.spec.presentation(view).refresh(true);
 }
 
-/** State owns decoration identities; the native view supplies each mounted widget. */
-function draw(node: Node, position: number, previous: DecorationSet, attach: (view: EditorView) => ImagePresentation, note?: (id: string, occurrence: ImageOccurrence) => void): Decoration[] {
-  const occurrences: ImageOccurrence[] = [];
-  collect(node, position, occurrences);
-  const retained = previous.find(position, position + node.nodeSize);
-  return occurrences.map(occurrence => {
-    const old = retained.find(decoration => decoration.from === occurrence.to);
-    const id: string = old?.spec.key ?? `image-occurrence:${++nextId}`;
-    note?.(id, occurrence);
-    return standIn(occurrence.to, (view, getPos) => attach(view).mount(id, getPos, occurrence), {
-      key: id,
-      side: 1,
-      ignoreSelection: false,
-      // Leave the browser free to start an image drag. Click and dragstart have their own handlers.
-      stopEvent: event => event.type === 'mousedown',
-      occurrence,
-      destroy: dom => {
-        const widget = (dom as WidgetDOM).imageWidget;
-        widget?.presentation.release(id, widget);
-      },
+/** Positions must follow each native transaction, including composition.
+ * Fold repeated changes to a widget into the difference from the published view. */
+function drawImages(
+  doc: Node,
+  attach: (view: EditorView) => ImagePresentation,
+  update?: { readonly tr: Transaction; readonly previous: Images; readonly start: Images; },
+): Images {
+  let nextId = update?.previous.nextId ?? 1;
+  const changes = new Map<string, ImageChange>(update && update.start !== update.previous ? update.previous.changes : undefined);
+  const remove: decorateBlocks.OnRemove = spec => {
+    const id = spec.key as string;
+    const old = changes.get(id);
+    const before = old ? old.before : (spec.occurrence as ImageOccurrence).src;
+    if (before === null) changes.delete(id);
+    else changes.set(id, { before, after: null });
+  };
+  const draw: decorateBlocks.Draw = (node, position, mapped) => {
+    const occurrences = readImages(node, position + 1, 'all');
+    if (!occurrences.length) return [];
+    const retained = new Map<number, string>();
+    for (const { from, spec } of mapped.find(position, position + node.nodeSize)) retained.set(from, spec.key);
+    return occurrences.map(occurrence => {
+      const id = retained.get(occurrence.to) ?? `image-occurrence:${nextId++}`;
+      if (update) changes.set(id, { before: changes.get(id)?.before ?? null, after: occurrence });
+      return imageDecoration(id, occurrence, attach);
     });
+  };
+  const decorations = update
+    ? updateBlockDecorations(update.previous.decorations, update.tr, draw, [], remove)
+    : decorateBlocks(doc, draw);
+  return { decorations, nextId, changes };
+}
+
+/** A persistent decoration retains its own image, never the edit that drew it. */
+function imageDecoration(id: string, occurrence: ImageOccurrence, attach: (view: EditorView) => ImagePresentation): Decoration {
+  return standIn(occurrence.to, (view, getPos) => attach(view).mount(id, getPos, occurrence), {
+    key: id,
+    side: 1,
+    ignoreSelection: false,
+    // Leave the browser free to start an image drag. Click and dragstart have their own handlers.
+    stopEvent: event => event.type === 'mousedown',
+    occurrence,
   });
 }
 
@@ -255,46 +304,6 @@ function readOccurrence(attrs: Attrs, from: number, to: number): ImageOccurrence
   };
 }
 
-/** Pieces carrying the same parser occurrence make one image, including nested marks. */
-function readMarkedImages(textblock: Node, start: number, types: readonly MarkType[]): ImageOccurrence[] {
-  const found = new Map<MarkType, Map<number, ImageOccurrence>>();
-  const result: ImageOccurrence[] = [];
-  textblock.forEach((child, offset) => {
-    const linked = child.marks.some(mark => isLinkMarkType(mark.type));
-    for (const mark of child.marks) {
-      if (!types.includes(mark.type)) continue;
-      let occurrences = found.get(mark.type);
-      if (!occurrences) {
-        occurrences = new Map();
-        found.set(mark.type, occurrences);
-      }
-      let occurrence = occurrences.get(mark.attrs.occurrence);
-      if (occurrence) occurrence.to = start + offset + child.nodeSize;
-      else {
-        occurrence = readOccurrence(mark.attrs, start + offset, start + offset + child.nodeSize);
-        occurrences.set(mark.attrs.occurrence, occurrence);
-        result.push(occurrence);
-      }
-      if (linked) occurrence.linked = true;
-    }
-  });
-  return result.filter(occurrence => occurrence.src);
-}
-
-function readAll(textblock: Node, start: number): ImageOccurrence[] {
-  const result = readImages(textblock, start);
-  result.push(...htmlImages(textblock, start));
-  return result.sort((a, b) => a.from - b.from);
-}
-
-function collect(node: Node, position: number, result: ImageOccurrence[]): void {
-  if (node.isTextblock) {
-    result.push(...readAll(node, position + 1));
-  } else {
-    node.forEach((child, offset) => collect(child, position + 1 + offset, result));
-  }
-}
-
 /** A widget keeps its current position while the decoration maps through edits. */
 interface WidgetDOM extends HTMLImageElement {
   imageWidget?: ImageWidget;
@@ -323,7 +332,7 @@ class ImageWidget {
       position < 0 || position > view.state.doc.content.size
     ) return null;
     const at = view.state.doc.resolve(position);
-    return at.parent.isTextblock ? readAll(at.parent, at.start()).find(value => value.to === position) ?? null : null;
+    return at.parent.isTextblock ? readImages(at.parent, at.start(), 'all').find(value => value.to === position) ?? null : null;
   }
 
   paint(value: ImageOccurrence): void {
@@ -371,45 +380,63 @@ class ImagePresentation {
   gesture: Gesture | null = null;
   private readonly widgets = new Map<string, ImageWidget>();
   private readonly dirty = new Set<string>();
-  private lastDecorations: DecorationSet | null = null;
-  private publishedDestinations: readonly string[] = Object.freeze([]);
+  private readonly references = new Map<string, number>();
+  private readonly changedDestinations = new Set<string>();
   private destinationsScheduled = false;
   private window: Window | null = null;
 
-  constructor(readonly view: EditorView, readonly editor?: KagamiMD) {}
-
-  destinations(): readonly string[] {
-    const decorations = presentationKey.getState(this.view.state);
-    if (!decorations) return Object.freeze([]);
-    const unique = new Set<string>();
-    for (const decoration of decorations.find()) {
-      const occurrence = decoration.spec.occurrence as ImageOccurrence | undefined;
-      if (occurrence?.src) unique.add(occurrence.src);
+  constructor(readonly view: EditorView, readonly editor?: KagamiMD) {
+    // A new attachment owns the entire initial presentation, including duplicate destinations.
+    for (const { spec } of presentationKey.getState(view.state)!.decorations.find()) {
+      const { src } = spec.occurrence as ImageOccurrence;
+      this.references.set(src, (this.references.get(src) ?? 0) + 1);
     }
-    return Object.freeze([...unique].sort());
+  }
+
+  /** Only the first or last reference changes membership. A second change of
+   * the same address before notification restores its previous membership. */
+  private reference(src: string, delta: 1 | -1): void {
+    const before = this.references.get(src) ?? 0;
+    const count = before + delta;
+    if (count) this.references.set(src, count);
+    else this.references.delete(src);
+    if (!this.editor || before > 0 && count > 0) return;
+    if (!this.changedDestinations.delete(src)) this.changedDestinations.add(src);
+  }
+
+  /** A host query reads the committed set even before its notification microtask. */
+  destinations(): readonly string[] {
+    return Object.freeze([...this.references.keys()].sort());
   }
 
   resolveURL(destination: string): string {
     return this.editor?.resolveImageURL(destination) ?? destination;
   }
 
-  update(_view: EditorView, previous: EditorState): void {
-    if (previous.doc !== this.view.state.doc) this.gesture = null;
-    const before = presentationKey.getState(previous) ?? null;
-    const after = presentationKey.getState(this.view.state) ?? null;
-    if (after && before !== this.lastDecorations) {
-      for (const decoration of after.find()) {
-        const id = decoration.spec.key as string | undefined;
-        const occurrence = decoration.spec.occurrence as ImageOccurrence | undefined;
-        if (id && occurrence) this.noteOccurrence(id, occurrence);
+  /** Only a published state can change a widget or notify the host. A native
+   * redraw may move a widget between parents while keeping its decoration. */
+  update(view: EditorView, previous: EditorState): void {
+    if (previous.doc !== view.state.doc) this.gesture = null;
+    const images = presentationKey.getState(view.state)!;
+    if (images !== presentationKey.getState(previous)) {
+      for (const [id, { before, after }] of images.changes) {
+        if (before !== after?.src) {
+          if (before !== null) this.reference(before, -1);
+          if (after) this.reference(after.src, 1);
+        }
+        if (after) this.noteOccurrence(id, after);
+        else {
+          this.widgets.get(id)?.destroy();
+          this.widgets.delete(id);
+          this.dirty.delete(id);
+        }
       }
+      if (this.changedDestinations.size) this.scheduleDestinations();
     }
-    this.lastDecorations = after;
-    this.scheduleDestinations();
     this.refresh();
   }
 
-  noteOccurrence(id: string, occurrence: ImageOccurrence): void {
+  private noteOccurrence(id: string, occurrence: ImageOccurrence): void {
     const widget = this.widgets.get(id);
     if (!widget || widget.occurrence === occurrence) return;
     widget.occurrence = occurrence;
@@ -433,17 +460,6 @@ class ImagePresentation {
     if (this.frozen()) this.dirty.add(id);
     else widget.paint(occurrence);
     return widget.dom;
-  }
-
-  release(id: string, widget: ImageWidget): void {
-    // A mapped decoration can reuse a widget after its old parent is removed.
-    if (
-      !this.view.isDestroyed &&
-      presentationKey.getState(this.view.state)?.find().some(decoration => decoration.spec.key === id)
-    ) return;
-    widget.destroy();
-    this.widgets.delete(id);
-    this.dirty.delete(id);
   }
 
   frozen(): boolean {
@@ -479,27 +495,25 @@ class ImagePresentation {
     this.disconnect();
     const view = this.view;
     this.window = view.dom.ownerDocument.defaultView!;
-    this.lastDecorations = presentationKey.getState(view.state) ?? null;
     this.resizing = new ImageResizing(view);
     for (const widget of this.widgets.values()) widget.attach(this.resizing);
     view.dom.addEventListener('mousedown', this.down, true);
     this.window.addEventListener('mousemove', this.move);
     this.window.addEventListener('pointercancel', this.cancel);
     this.window.addEventListener('blur', this.cancel);
-    this.publishedDestinations = this.destinations();
     this.refresh();
   }
 
+  /** Materialize the sorted list only when an observer can see a net change. */
   private scheduleDestinations(): void {
     if (this.destinationsScheduled || !this.editor || this.editor.isDisposed()) return;
     this.destinationsScheduled = true;
     queueMicrotask(() => {
       this.destinationsScheduled = false;
-      if (this.view.isDestroyed || !this.editor || this.editor.isDisposed()) return;
-      const next = this.destinations();
-      if (sameStringList(this.publishedDestinations, next)) return;
-      this.publishedDestinations = next;
-      this.editor._onDidChangeImageDestinations.fire(next);
+      if (!this.changedDestinations.size || this.view.isDestroyed || !this.editor || this.editor.isDisposed()) return;
+      this.changedDestinations.clear();
+      const event = this.editor._onDidChangeImageDestinations;
+      if (event.hasListeners()) event.fire(this.destinations());
     });
   }
 
@@ -574,14 +588,6 @@ class ImagePresentation {
     for (const widget of this.widgets.values()) widget.destroy();
     this.widgets.clear();
   }
-}
-
-function sameStringList(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let index = 0; index < a.length; index++) {
-    if (a[index] !== b[index]) return false;
-  }
-  return true;
 }
 
 function interactive(view: EditorView): boolean {

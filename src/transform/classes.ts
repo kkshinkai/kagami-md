@@ -91,6 +91,10 @@ const spellings = new Map<NodeType, SpellingRule>([
       meta: null,
     },
   }],
+  [schema.nodes.expressionBlock, {
+    fields: { ...block, ...fence },
+    defaults: { ...plain, fence: '{{', whitespaceAfterFence: '', closingFence: '}}', spacesBeforeClosingFence: 0 },
+  }],
   [schema.nodes.htmlBlock, { fields: block, defaults: plain }],
   [schema.nodes.htmlTagBlock, { fields: block, defaults: plain }],
   [schema.nodes.thematicBreak, { fields: block, defaults: plain }],

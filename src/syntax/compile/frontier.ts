@@ -82,7 +82,8 @@ function isLayout(piece: FrontierPiece, paragraph: boolean): boolean {
     !isLineEnding(piece) &&
     !(paragraph && tail?.type === 'trailingWhitespace') &&
     tail?.type !== 'codeSpanPadding' &&
-    tail?.type !== 'inlineMathPadding'
+    tail?.type !== 'inlineMathPadding' &&
+    tail?.type !== 'inlineExpressionPadding'
   );
 }
 

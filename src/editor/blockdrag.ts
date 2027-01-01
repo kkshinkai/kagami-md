@@ -565,9 +565,9 @@ export class BlockLayout {
 
   /** Measure the owning DOM, including its whole visible subtree. Leaf text geometry supplies the
    * handle's first-line alignment; fixed fields and table cells never become independent blocks. */
-  measure(): RenderedBlock[] {
+  measure(blocks: readonly SelectableBlock[] = selectableBlocks(this.view.state.doc)): RenderedBlock[] {
     const view = this.view;
-    return selectableBlocks(view.state.doc).flatMap(block => {
+    return blocks.flatMap(block => {
       const dom = view.nodeDOM(block.from) as HTMLElement | null;
       if (dom?.nodeType !== 1) return [];
       // The owning border box includes marker lanes and descendants, but excludes

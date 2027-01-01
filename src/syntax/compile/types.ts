@@ -8,9 +8,9 @@
  *
  * Derived from mdast-util-from-markdown, https://github.com/syntax-tree/mdast-util-from-markdown. */
 
-import { ReferenceLabels } from '../syntax/parse.js';
+import { type Parser, ReferenceLabels } from '../syntax/parse.js';
 import { Syntax } from '../syntax/syntax.js';
-import { DocumentSyntax } from '../syntax/block.js';
+import { DocumentSyntax, type YAMLScalarSyntax } from '../syntax/block.js';
 import { InlineSyntax } from '../syntax/inline.js';
 import type { Event, ParseOptions, Point, Target, Token } from '../types/index.js';
 import type { Width } from './width.js';
@@ -39,12 +39,18 @@ export namespace CompileContext {
   export interface Shared {
     /** Kagami: the complete input shared by the handlers of this compilation. */
     source: string;
+    /** A decoded value retains U+0000 in the semantic text of a token. */
+    preserveNUL: boolean;
     /** Kagami: whether blocks are compiled from a phrasing field rather than a file. */
     phrasingBlocks: boolean;
     /** Kagami: whether outer paragraph whitespace is authored inline content. */
     authoredParagraph: boolean;
     /** Which reading the caller requested. */
     target?: Target | undefined;
+    /** ZWSP edge mark: file readings supply the parser for the candidate field. */
+    fileParser?: Parser | undefined;
+    /** The document's reading of a decoded YAML string value, when enabled. */
+    frontmatterReference?: YAMLScalarSyntax.ReadReference | undefined;
     /**
      * Configuration.
      */
@@ -347,6 +353,12 @@ export type OnExitError = (
  * Configuration.
  */
 export interface Options extends ParseOptions {
+  /** A decoded value retains U+0000 in the semantic text of a token. */
+  preserveNUL?: boolean | undefined;
+  /** ZWSP edge mark: file readings supply the parser for the candidate field. */
+  fileParser?: Parser | undefined;
+  /** The document's reading of a decoded YAML string value, when enabled. */
+  frontmatterReference?: YAMLScalarSyntax.ReadReference | undefined;
   /**
    * Pre-built compiler configuration shared across readings.
    */

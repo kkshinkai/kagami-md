@@ -102,7 +102,7 @@ function close(this: CompileContext, token: Token): undefined {
   const between = this.sliceSerialize({ start: fences[0]!.end, end: fences[1]!.start });
   const eol = /^(\r\n|\r|\n)/.exec(between);
   const size = eol ? eol[0].length : 0;
-  const yaml = new YAMLReader(between.slice(size), fences[0]!.end.offset + size).read();
+  const yaml = new YAMLReader(between.slice(size), fences[0]!.end.offset + size, this.frontmatterReference).read();
   let frontMatter: RawFrontMatterSyntax | YAMLFrontMatterSyntax = node;
 
   if (yaml) {
@@ -145,8 +145,8 @@ function fence(this: CompileContext, token: Token): undefined {
 }
 
 /** Read one YAML value from source text, rejecting unreadable constructs such as anchors or aliases. */
-export function readYAML(source: string): YAMLNodeSyntax | undefined {
-  return new YAMLReader(source, 0).readValue();
+export function readYAML(source: string, readReference?: YAMLScalarSyntax.ReadReference): YAMLNodeSyntax | undefined {
+  return new YAMLReader(source, 0, readReference).readValue();
 }
 
 /** The YAML tree and document spelling between front matter fences. */
@@ -161,7 +161,11 @@ class YAMLReader {
   /** How far each nested block collection is indented below its key. */
   readonly steps: Array<number> = [];
 
-  constructor(readonly source: string, readonly start: number) {
+  constructor(
+    readonly source: string,
+    readonly start: number,
+    readonly readReference?: YAMLScalarSyntax.ReadReference
+  ) {
     this.document = parseDocument(source, {
       keepSourceTokens: true,
       intAsBigInt: true,
@@ -234,10 +238,12 @@ class YAMLReader {
    *
    * @param node
    *   Node of `yaml`.
+   * @param inKey
+   *   A collection used as a key is all key, including its nested values.
    * @returns
    *   Node of the tree.
    */
-  one(node: unknown): YAMLNodeSyntax {
+  one(node: unknown, inKey = false): YAMLNodeSyntax {
     // By design: anchors and aliases need a source editor, not independent value controls.
     // The YAML parser identifies them, including nodes nested in keys or collections.
     if (isAlias(node) || ((isMap(node) || isSeq(node) || isScalar(node)) && node.anchor)) {
@@ -250,7 +256,7 @@ class YAMLReader {
       let index = -1;
 
       while (++index < node.items.length) {
-        children.push(this.pair(node.items[index] as Pair, flow));
+        children.push(this.pair(node.items[index] as Pair, flow, inKey));
       }
 
       const yamlMapping = new YAMLMappingSyntax();
@@ -265,7 +271,7 @@ class YAMLReader {
       let index = -1;
 
       while (++index < node.items.length) {
-        children.push(this.one(node.items[index]));
+        children.push(this.one(node.items[index], inKey));
       }
 
       const yamlSequence = new YAMLSequenceSyntax();
@@ -284,7 +290,9 @@ class YAMLReader {
     const content = typeof node.value === 'string' ? node.value : node.source || '';
 
     if (typeof node.value === 'string') {
-      return this.scalar(node, 'string', content);
+      const scalar = this.scalar(node, 'string', content);
+      if (!inKey && this.readReference) scalar.reference = this.readReference(content);
+      return scalar;
     }
 
     if (node.value === null) {
@@ -342,13 +350,15 @@ class YAMLReader {
    *   Pair of `yaml`.
    * @param flow
    *   Whether its mapping is in flow style.
+   * @param inKey
+   *   Whether the enclosing mapping belongs to a key.
    * @returns
    *   Pair of the tree.
    */
-  pair(item: Pair, flow: boolean): YAMLPairSyntax {
-    const given = item.value === null ? undefined : this.one(item.value);
+  pair(item: Pair, flow: boolean, inKey: boolean): YAMLPairSyntax {
+    const given = item.value === null ? undefined : this.one(item.value, inKey);
     const at = given ? given.start : this.start;
-    const key = item.key === null ? this.nothing(at) : this.one(item.key);
+    const key = item.key === null ? this.nothing(at) : this.one(item.key, true);
 
     if (!flow && item.key && (isMap(item.value) || isSeq(item.value)) && !item.value.flow) {
       this.steps.push(

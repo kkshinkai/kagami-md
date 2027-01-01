@@ -21,7 +21,7 @@ import { enterFrontmatter, frontmatterArrow, frontmatterBackspace, frontmatterDe
 import { headingToParagraph } from './heading.js';
 import { definitionLineEnd, definitionLineStart, deleteDefinitionBackward, deleteDefinitionForward, dissolveFootnote, enterDefinition, enterFootnote, joinDefinitionBackward, joinDefinitionForward } from './link.js';
 import { dedentList, indentList, joinListForward, moveListItems, splitListItem, unwrapListItem } from './list.js';
-import { dedentMath, enterMath, exitMath, insertMathText } from './math.js';
+import { dedentLiteral, enterLiteral, exitLiteral, insertLiteralText } from './literal.js';
 import { enterPending } from './pending.js';
 import { applyTransaction, cutAfter, cutBefore, joinAcross, liftOut, ownsTextblock, TextblockContext } from './textblockcontext.js';
 
@@ -126,7 +126,7 @@ export const joinBackward: Command = (state, dispatch) => {
   if (textblock.type === nodes.footnoteLabel) {
     return applyTransaction(state, dispatch, textblock.content.size ? state.tr : dissolveFootnote(state, context));
   }
-  if (textblock.type === nodes.codeBlock || textblock.type === nodes.mathBlock) {
+  if (textblock.type === nodes.codeBlock || textblock.type === nodes.mathBlock || textblock.type === nodes.expressionBlock) {
     const tr = state.tr;
     convert(tr, $from.before(), tr.doc.type.schema.nodes.paragraph, {});
     return applyTransaction(state, dispatch, tr);
@@ -207,7 +207,7 @@ export const enter: Command = (state, dispatch, view) =>
     enterFrontmatter,
     enterPending,
     enterCallout,
-    enterMath,
+    enterLiteral,
     enterTable,
     enterInCode,
     splitSelection,
@@ -228,13 +228,13 @@ const insertLineBreak: Command = (state, dispatch, view) =>
   chainCommands(
     insertFrontmatterNewline,
     enterCalloutTitle,
-    insertMathText('\n'),
+    insertLiteralText('\n'),
     insertTableLineBreak,
     insertSourceLineBreak,
   )(state, dispatch, view);
 
 /** Leave a literal body or a table at its own container depth. */
-const exitBlock: Command = (state, dispatch, view) => chainCommands(insertAfterFrontmatter, exitMath, exitTable(1), exitCode)(state, dispatch, view);
+const exitBlock: Command = (state, dispatch, view) => chainCommands(insertAfterFrontmatter, exitLiteral, exitTable(1), exitCode)(state, dispatch, view);
 
 /** Plain Backspace and Delete also handle feature-specific field boundaries. */
 function deleteUnit(direction: 'backward' | 'forward'): Command {
@@ -251,7 +251,7 @@ const keepFocus: Command = () => true;
 const indent: Command = (state, dispatch, view) =>
   chainCommands(
     navigateFrontmatter(),
-    insertMathText('  '),
+    insertLiteralText('  '),
     navigateTableCell(1),
     indentCodeBlock('indent'),
     indentList,
@@ -262,7 +262,7 @@ const indent: Command = (state, dispatch, view) =>
 const dedent: Command = (state, dispatch, view) =>
   chainCommands(
     navigateFrontmatter(true),
-    dedentMath,
+    dedentLiteral,
     navigateTableCell(-1),
     indentCodeBlock('dedent'),
     dedentList,

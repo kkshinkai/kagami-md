@@ -8,6 +8,9 @@
 import { Plugin, type PluginView } from 'prosemirror-state';
 import type { DOMNode } from './dom.js';
 
+/** A host preview is a layout boundary. Its descendants belong to the renderer. */
+const boxSelector = '[data-block-box], .md-expression-preview';
+
 /** Editable root whose view owns the shared layout observer. */
 interface LayoutRoot extends HTMLElement {
   layoutView?: LayoutView;
@@ -194,12 +197,12 @@ class LayoutObserver {
     if (node.nodeType !== 1) return;
     const element = node as Element;
     this.updateSize(element);
-    for (const block of element.querySelectorAll('[data-block-box]')) this.updateSize(block);
+    for (const block of element.querySelectorAll(boxSelector)) this.updateSize(block);
   }
 
   /** Observe the root and its mounted block boxes while they belong to this view. */
   private updateSize(element: Element): void {
-    const present = element === this.dom || this.dom.contains(element) && element.hasAttribute('data-block-box');
+    const present = element === this.dom || this.dom.contains(element) && element.matches(boxSelector);
     if (present && !this.sizes.has(element)) {
       this.sizes.add(element);
       this.resize?.observe(element);

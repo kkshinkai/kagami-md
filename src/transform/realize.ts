@@ -148,6 +148,8 @@ function settledFrame(node: Node): Node {
     spelling = { ...spelling, fence: { ...spelling.fence, closingFence: spelling.fence.fence } };
   } else if (node.type === types.mathBlock && spelling?.closingFence === null)
     spelling = { ...spelling, closingFence: spelling.fence };
+  else if (node.type === types.expressionBlock && spelling?.closingFence === null)
+    spelling = { ...spelling, closingFence: '}'.repeat(spelling.fence.length) };
   return node.type.create({ ...node.attrs, spelling }, node.content);
 }
 

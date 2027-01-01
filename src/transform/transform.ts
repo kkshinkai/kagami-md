@@ -342,11 +342,11 @@ export function update(tr: Transform, pos: number, meaning: Attrs): void {
   if (!node) throw new RangeError('No block at the update position');
   const attrs = { ...node.attrs, ...meaning };
   attrs.spelling = changedSpelling(node.type, attrs, node.attrs.spelling);
-  if (
-    node.type === node.type.schema.nodes.yamlScalar && meaning.tag === 'string' &&
-    inferYAMLScalar(node.textContent) !== 'string'
-  ) {
-    attrs.spelling = { ...node.attrs.spelling, style: 'doubleQuoted' };
+  if (node.type === node.type.schema.nodes.yamlScalar) {
+    if (attrs.tag !== node.attrs.tag && attrs.spelling?.explicitTag)
+      attrs.spelling = { ...attrs.spelling, explicitTag: null };
+    if (meaning.tag === 'string' && inferYAMLScalar(node.textContent) !== 'string')
+      attrs.spelling = { ...attrs.spelling, style: 'doubleQuoted' };
   }
   setAttributes(tr, pos, attrs);
 }
@@ -498,7 +498,7 @@ export function normalize(tr: Transform, from: number, to: number, active?: Node
   if (
     scalar?.type === nodes.yamlScalar && scalar !== active && to === from + scalar.nodeSize &&
     !(at.parent.type === nodes.yamlPair && at.index() === 0) &&
-    (!scalar.attrs.spelling || scalar.attrs.spelling.style === 'plain')
+    (!scalar.attrs.spelling || scalar.attrs.spelling.style === 'plain' && !scalar.attrs.spelling.explicitTag)
   ) {
     const inFlowSeq = at.parent.type === nodes.yamlSequence &&
       (at.parent.attrs.flow === true || inFlowYAMLCollection(tr.doc, from));

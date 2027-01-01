@@ -7,17 +7,15 @@
 
 import { type DOMOutputSpec, DOMSerializer, Fragment, type Mark, type Node, type ResolvedPos, type Schema, Slice } from 'prosemirror-model';
 import type { DOMNode } from '../editor/dom.js';
-import { CharacterReferenceSyntax, emojiForShortcode, InlineMathSyntax, Parser, type Syntax } from '../syntax/index.js';
+import { CharacterReferenceSyntax, emojiForShortcode, InlineMathSyntax, type Parser, type Syntax } from '../syntax/index.js';
 import { annotatedBlockKinds, readFragmentAnnotations, treeAttribute } from '../types/annotations.js';
 import { schema } from '../types/schema.js';
 import { defaultUnparseOptions, unparseAlone, unparseSlice } from './unparse.js';
 import { hasYAMLNodes, renderYAMLFragmentForHTML } from './yamltransfer.js';
 
-const defaultParser = new Parser({ target: 'editor' });
-
 const annotatedBlocks = new Set([...annotatedBlockKinds].map(name => schema.nodes[name]));
 const images = new Set([schema.marks.inlineImage, schema.marks.fullReferenceImage, schema.marks.collapsedReferenceImage, schema.marks.shortcutReferenceImage, schema.marks.htmlImage, schema.marks.wikiEmbed]);
-const visibleMeta = new Set([schema.marks.rawHTML, schema.marks.htmlComment, schema.marks.htmlLineBreak, schema.marks.characterReference, schema.marks.emojiShortcode]);
+const visibleMeta = new Set([schema.marks.inlineExpression, schema.marks.rawHTML, schema.marks.htmlComment, schema.marks.htmlLineBreak, schema.marks.characterReference, schema.marks.emojiShortcode]);
 const annotatedMarks = new Map([
   [schema.marks.wikilink, 'wikilink'],
   [schema.marks.tag, 'tag'],
@@ -29,7 +27,7 @@ export class HTMLSerializer extends DOMSerializer {
   constructor(
     schema: Schema,
     readonly document?: () => Node,
-    readonly parser: () => Parser = () => defaultParser,
+    readonly parser: () => Parser = () => defaultUnparseOptions.parser,
   ) {
     super({
       ...DOMSerializer.nodesFromSchema(schema),
@@ -175,7 +173,7 @@ class SerializeContext {
       const origin = this.math.get(node);
       if (origin)
         // A math block has no edge mark, so the options do not reach it.
-        output.appendChild(this.formula('block', unparseSlice(new Slice(Fragment.from(node), 0, 0), origin, defaultUnparseOptions), node.textContent));
+        output.appendChild(this.formula('block', unparseSlice(new Slice(Fragment.from(node), 0, 0), origin, { ...defaultUnparseOptions, parser: this.parser }), node.textContent));
       else {
         const paragraph = this.dom.createElement('p');
         paragraph.textContent = node.textContent;
@@ -192,7 +190,7 @@ class SerializeContext {
       paragraph.textContent = unparseSlice(
         new Slice(Fragment.from(node), 2, 2),
         schema.nodes.document.createAndFill()!.resolve(0),
-        defaultUnparseOptions,
+        { ...defaultUnparseOptions, parser: this.parser },
       );
       output.appendChild(paragraph);
       return;
@@ -201,7 +199,7 @@ class SerializeContext {
     if (annotatedBlocks.has(node.type) && node.type.validContent(node.content) && rendered.dom.nodeType === 1) {
       const element = rendered.dom as HTMLElement;
       element.setAttribute('data-markdown-kind', node.type.name);
-      element.setAttribute('data-markdown-source', unparseAlone(node).body);
+      element.setAttribute('data-markdown-source', unparseAlone(node, this.parser).body);
     }
     output.appendChild(rendered.dom);
     if (!rendered.contentDOM) return;

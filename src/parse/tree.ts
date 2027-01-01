@@ -6,7 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node, NodeType, Schema } from 'prosemirror-model';
-import { ATXHeadingSyntax, BlockQuoteSyntax, BlockSyntax, BulletListSyntax, CalloutSyntax, CalloutTitleSyntax, ClauseSyntax, CodeBlockSyntax, DocumentSyntax, FootnoteDefinitionSyntax, FootnoteLabelSyntax, type Frontier, FrontMatterSyntax, HeadingSyntax, HTMLBlockSyntax, HTMLTagBlockSyntax, IndentedCodeBlockSyntax, InlineFieldClauseSyntax, LinkDestinationSyntax, LinkLabelSyntax, LinkReferenceDefinitionSyntax, LinkTitleSyntax, ListItemSyntax, LiteralBlockSyntax, MathBlockSyntax, OrderedListSyntax, ParagraphSyntax, RawFrontMatterSyntax, SetextHeadingSyntax, SoftLineBreakSyntax, type SourceRange, StringFieldClauseSyntax, type Syntax, TableCellSyntax, TableDelimiterRowSyntax, TableRowSyntax, TableSyntax, TextBlockSyntax, ThematicBreakSyntax, YAMLFrontMatterSyntax, YAMLMappingSyntax, YAMLNodeSyntax, YAMLPairSyntax, YAMLScalarSyntax, YAMLSequenceSyntax, YAMLSyntax } from '../syntax/index.js';
+import { ATXHeadingSyntax, BlockQuoteSyntax, BlockSyntax, BulletListSyntax, CalloutSyntax, CalloutTitleSyntax, ClauseSyntax, CodeBlockSyntax, DocumentSyntax, ExpressionBlockSyntax, FootnoteDefinitionSyntax, FootnoteLabelSyntax, type Frontier, FrontMatterSyntax, HeadingSyntax, HTMLBlockSyntax, HTMLTagBlockSyntax, IndentedCodeBlockSyntax, InlineFieldClauseSyntax, LinkDestinationSyntax, LinkLabelSyntax, LinkReferenceDefinitionSyntax, LinkTitleSyntax, ListItemSyntax, LiteralBlockSyntax, MathBlockSyntax, OrderedListSyntax, ParagraphSyntax, RawFrontMatterSyntax, SetextHeadingSyntax, SoftLineBreakSyntax, type SourceRange, StringFieldClauseSyntax, type Syntax, TableCellSyntax, TableDelimiterRowSyntax, TableRowSyntax, TableSyntax, TextBlockSyntax, ThematicBreakSyntax, YAMLFrontMatterSyntax, YAMLMappingSyntax, YAMLNodeSyntax, YAMLPairSyntax, YAMLScalarSyntax, YAMLSequenceSyntax, YAMLSyntax } from '../syntax/index.js';
 import type { CodeSpelling, HeadingSpelling, NodeSpelling } from '../types/schema.js';
 import { yamlScalarPieces } from './scalar.js';
 
@@ -42,6 +42,7 @@ export function editorType(syntax: Syntax, schema: Schema): NodeType {
     if (syntax instanceof HeadingSyntax) return nodes.heading;
     if (syntax instanceof CodeBlockSyntax) return nodes.codeBlock;
     if (syntax instanceof MathBlockSyntax) return nodes.mathBlock;
+    if (syntax instanceof ExpressionBlockSyntax) return nodes.expressionBlock;
     if (syntax instanceof HTMLBlockSyntax) return nodes.htmlBlock;
     if (syntax instanceof HTMLTagBlockSyntax) return nodes.htmlTagBlock;
     if (syntax instanceof ThematicBreakSyntax) return nodes.thematicBreak;

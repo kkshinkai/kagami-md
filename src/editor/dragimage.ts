@@ -10,6 +10,30 @@ import type { BlockRange } from '../state/selection.js';
 
 import { localScale } from './coords.js';
 
+/** Copy the visible contents of a result, including its local styles, without
+ * mounting another live widget. Only the dragged subtree is visited. */
+export function cloneForDrag<T extends Element>(element: T): T {
+  const copy = element.cloneNode(false) as Element;
+  // Cloning preserves the canvas dimensions but leaves its bitmap empty.
+  const Canvas = element.ownerDocument.defaultView?.HTMLCanvasElement;
+  if (Canvas && element instanceof Canvas && element.width && element.height) {
+    (copy as HTMLCanvasElement).getContext('2d')?.drawImage(element, 0, 0);
+  }
+  const root = element.shadowRoot;
+  if (root) {
+    const shadow = copy.shadowRoot ?? copy.attachShadow({ mode: 'open' });
+    if (root.adoptedStyleSheets) shadow.adoptedStyleSheets = root.adoptedStyleSheets;
+    copyChildren(root, shadow);
+  }
+  copyChildren(element, copy);
+  return copy as T;
+}
+
+function copyChildren(source: Element | ShadowRoot, copy: Element | ShadowRoot): void {
+  for (const child of source.childNodes)
+    copy.append(child.nodeType === 1 ? cloneForDrag(child as Element) : child.cloneNode(true));
+}
+
 /** Mount a model-rendered drag image outside the editor's scroll and layout ancestry. */
 export function mountDragImage(
   view: EditorView,

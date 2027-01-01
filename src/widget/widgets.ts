@@ -347,7 +347,7 @@ class ControlPopupSession extends AbstractDisposable {
         const picker = this._register(new Picker(document, {
           label: 'Code block language',
           placeholder: 'Search languages…',
-          items: KagamiMD.codeBlockLanguages,
+          items: this._editor.getCodeBlockLanguages(),
           current: event.language,
           allowCustom: true,
         }));

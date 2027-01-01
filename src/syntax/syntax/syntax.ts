@@ -23,6 +23,7 @@ import type {
   FootnoteLabelSyntax,
   ParagraphSyntax,
   MathBlockSyntax,
+  ExpressionBlockSyntax,
   HTMLBlockSyntax,
   HTMLTagBlockSyntax,
   ThematicBreakSyntax,
@@ -50,6 +51,7 @@ import type {
   CharacterReferenceSyntax,
   CodeSpanSyntax,
   InlineMathSyntax,
+  InlineExpressionSyntax,
   InlineLinkSyntax,
   FullReferenceLinkSyntax,
   CollapsedReferenceLinkSyntax,
@@ -79,6 +81,7 @@ import type {
   ATXClosingSequenceSyntax,
   PendingCodeFenceSyntax,
   PendingMathFenceSyntax,
+  PendingExpressionFenceSyntax,
   PendingListMarkerSyntax,
   PendingATXHeadingMarkerSyntax,
   PendingThematicBreakSyntax,
@@ -123,6 +126,7 @@ export interface SyntaxVisitor<R> {
   visitFootnoteLabel(node: FootnoteLabelSyntax): R;
   visitParagraph(node: ParagraphSyntax): R;
   visitMathBlock(node: MathBlockSyntax): R;
+  visitExpressionBlock(node: ExpressionBlockSyntax): R;
   visitHTMLBlock(node: HTMLBlockSyntax): R;
   visitHTMLTagBlock(node: HTMLTagBlockSyntax): R;
   visitThematicBreak(node: ThematicBreakSyntax): R;
@@ -148,6 +152,7 @@ export interface SyntaxVisitor<R> {
   visitCharacterReference(node: CharacterReferenceSyntax): R;
   visitCodeSpan(node: CodeSpanSyntax): R;
   visitInlineMath(node: InlineMathSyntax): R;
+  visitInlineExpression(node: InlineExpressionSyntax): R;
   visitInlineLink(node: InlineLinkSyntax): R;
   visitFullReferenceLink(node: FullReferenceLinkSyntax): R;
   visitCollapsedReferenceLink(node: CollapsedReferenceLinkSyntax): R;
@@ -177,6 +182,7 @@ export interface SyntaxVisitor<R> {
   visitATXClosingSequence(node: ATXClosingSequenceSyntax): R;
   visitPendingCodeFence(node: PendingCodeFenceSyntax): R;
   visitPendingMathFence(node: PendingMathFenceSyntax): R;
+  visitPendingExpressionFence(node: PendingExpressionFenceSyntax): R;
   visitPendingListMarker(node: PendingListMarkerSyntax): R;
   visitPendingATXHeadingMarker(node: PendingATXHeadingMarkerSyntax): R;
   visitPendingThematicBreak(node: PendingThematicBreakSyntax): R;

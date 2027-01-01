@@ -38,6 +38,7 @@ import {
   HTMLLineBreakSyntax,
   ImageSyntax,
   InlineMathSyntax,
+  InlineExpressionSyntax,
   InlineSyntax,
   LinkSyntax,
   LinkTitleStartSyntax,
@@ -67,6 +68,7 @@ export function children(node: Syntax | Fragment): ReadonlyArray<Syntax> {
     node instanceof DelimitedSyntax ||
     node instanceof CodeSpanSyntax ||
     node instanceof InlineMathSyntax ||
+    node instanceof InlineExpressionSyntax ||
     node instanceof RawHTMLSyntax ||
     node instanceof HTMLCommentSyntax ||
     node instanceof HTMLImageSyntax ||
@@ -142,6 +144,7 @@ export function appendInline(parent: Syntax | Fragment, node: InlineSyntax): voi
     assert(
       parent instanceof CodeSpanSyntax ||
         parent instanceof InlineMathSyntax ||
+        parent instanceof InlineExpressionSyntax ||
         parent instanceof RawHTMLSyntax ||
         parent instanceof HTMLCommentSyntax ||
         parent instanceof HTMLLineBreakSyntax ||

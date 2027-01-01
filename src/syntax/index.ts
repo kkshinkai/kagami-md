@@ -7,7 +7,7 @@
 
 export { isCodeLanguage } from './syntax/code-language.js';
 export { Parser, ReferenceLabels } from './syntax/parse.js';
-export { tag, wikilink } from './constructs/bundle.js';
+export { expression, tag, wikilink } from './constructs/bundle.js';
 export { isFootnoteLabel, isLinkLabel, isLinkDestination, isLinkTitle } from './syntax/definition.js';
 export {
   parseFrontmatter,
@@ -17,12 +17,10 @@ export {
 export { readYAML } from './compile/frontmatter.js';
 // ZWSP edge mark: Expose the syntax and the reader's predicate to the unparser.
 export { edgeMarkCode } from './constructs/text/edge-mark.js';
-export { needsEdgeMark, type EdgeMarkKind, type EdgeMarkPlace } from './syntax/edge-mark.js';
-export { repairPhrasing, type TextRepair } from './syntax/reactions.js';
+export type { EdgeMarkKind, EdgeMarkPlace } from './syntax/edge-mark.js';
+export type { TextRepair } from './syntax/reactions.js';
 export { htmlBlockEnds } from './syntax/html-block-ends.js';
 export { longestClosingFence } from './syntax/closing-fence.js';
-export { paragraphReactions } from './syntax/paragraph-reactions.js';
-export { fitsOnMarkerLine } from './syntax/marker-line.js';
 export { startsLinkTitle } from './syntax/title-opening.js';
 export { fitsIndentedCode } from './syntax/indented-code.js';
 export { normalizeIdentifier } from './kernel/utils/normalize-identifier/index.js';

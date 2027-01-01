@@ -5,14 +5,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Fragment, type Mark, type Node, type Schema } from 'prosemirror-model';
+import { Fragment, type Mark, type MarkType, type Node, type Schema } from 'prosemirror-model';
 import {
   ATXClosingSequenceSyntax,
   ATXHeadingSyntax,
   AutolinkSyntax,
   BackslashEscapeSyntax,
   BlockQuoteSyntax,
-  BlockSyntax,
+  type BlockSyntax,
   BulletListSyntax,
   CalloutDeclarationSyntax,
   CalloutSyntax,
@@ -26,7 +26,7 @@ import {
   FootnoteDefinitionSyntax,
   FootnoteReferenceSyntax,
   type Frontier,
-  FrontMatterSyntax,
+  type FrontMatterSyntax,
   HardLineBreakSyntax,
   HeadingSyntax,
   HTMLCommentSyntax,
@@ -36,15 +36,16 @@ import {
   ImageSyntax,
   IndentedCodeBlockSyntax,
   InlineClauseSyntax,
+  InlineExpressionSyntax,
   InlineFieldClauseSyntax,
   InlineLinkSyntax,
   InlineMathSyntax,
-  LinkDestinationSyntax,
-  LinkLabelSyntax,
+  type LinkDestinationSyntax,
+  type LinkLabelSyntax,
   LinkReferenceDefinitionSyntax,
   LinkSyntax,
   LinkTitleStartSyntax,
-  LinkTitleSyntax,
+  type LinkTitleSyntax,
   ListItemSyntax,
   LiteralAutolinkSyntax,
   LiteralBlockSyntax,
@@ -52,6 +53,7 @@ import {
   PendingATXHeadingMarkerSyntax,
   PendingBlockQuoteMarkerSyntax,
   PendingCodeFenceSyntax,
+  PendingExpressionFenceSyntax,
   PendingFootnoteLabelSyntax,
   PendingHTMLBlockSyntax,
   PendingListMarkerSyntax,
@@ -65,7 +67,7 @@ import {
   SoftLineBreakSyntax,
   StringFieldClauseSyntax,
   type Syntax,
-  TableRowSyntax,
+  type TableRowSyntax,
   TableSyntax,
   TagSyntax,
   TaskMarkerSyntax,
@@ -77,7 +79,7 @@ import {
   WikilinkSyntax,
   YAMLFrontMatterSyntax,
   YAMLMappingSyntax,
-  YAMLNodeSyntax,
+  type YAMLNodeSyntax,
   YAMLScalarSyntax,
   YAMLSequenceSyntax,
 } from '../syntax/index.js';
@@ -124,6 +126,11 @@ export function parseFrontMatter(syntax: FrontMatterSyntax, schema: Schema, prev
 /** Read one YAML syntax node into its editor representation. */
 export function parseYAML(syntax: YAMLNodeSyntax, schema: Schema): Node {
   return new ParseContext('', schema).yaml(syntax);
+}
+
+/** A YAML reference has offsets in the decoded value. Keep every character of that value. */
+export function parseYAMLReference(reference: YAMLScalarSyntax.Reference, value: string, schema: Schema): Fragment {
+  return new ParseContext(value, schema).content(reference.frontier, true);
 }
 
 /** The source and schema shared by a syntax-to-document walk. */
@@ -216,7 +223,12 @@ class ParseContext {
   }
 
   yaml(syntax: YAMLNodeSyntax): Node {
-    if (syntax instanceof YAMLScalarSyntax) return this.node(syntax, this.literal(syntax.content));
+    if (syntax instanceof YAMLScalarSyntax) {
+      const content = syntax.reference
+        ? parseYAMLReference(syntax.reference, syntax.content, this.schema)
+        : this.literal(syntax.content);
+      return this.node(syntax, content);
+    }
     if (syntax instanceof YAMLSequenceSyntax)
       return this.node(syntax, syntax.children.map(child => this.yaml(child)));
     if (syntax instanceof YAMLMappingSyntax) {
@@ -225,10 +237,10 @@ class ParseContext {
     throw new RangeError(`No YAML conversion for ${syntax.type}`);
   }
 
-  content(frontier: Frontier): Fragment {
+  content(frontier: Frontier, decodedYAML = false): Fragment {
     const occurrences = new Map<Syntax, Mark>();
     const content: Node[] = [];
-    let offset = 0;
+    let meta: { owner: Mark | undefined; mark: Mark; } | undefined;
     for (const piece of frontier) {
       const marks: Mark[] = [];
       for (const syntax of piece.nodes) {
@@ -240,27 +252,71 @@ class ParseContext {
         if (!mark) {
           const type = this.schema.marks[syntax.type];
           if (!type) throw new RangeError(`The frontier requires a mark absent from the schema: ${syntax.type}`);
-          mark = type.create({ ...attributes(syntax, type.spec.attrs), occurrence: offset });
+          const attrs = attributes(syntax, type.spec.attrs);
+          attrs.occurrence = occurrence(type, content.at(-1)?.marks, marks);
+          if (syntax instanceof InlineExpressionSyntax) formulaOffsets(syntax, attrs);
+          mark = type.create(attrs);
           occurrences.set(syntax, mark);
         }
         marks.push(mark);
       }
-      if (piece.nodes.some((node, index) => metaChild(node, piece.nodes[index + 1])))
-        marks.push(this.schema.marks.meta.create());
+      // ProseMirror inherits even a non-inclusive mark between equal neighbors.
+      // Delimiters can touch without making the insertion between them a delimiter.
+      const marker = piece.nodes.find((node, index) => metaChild(node, piece.nodes[index + 1]));
+      if (!marker) meta = undefined;
+      else {
+        // Trivia such as code padding belongs to the enclosing construct.
+        const owner = occurrences.get(marker) ?? marks.at(-1);
+        if (!meta || meta.owner !== owner) {
+          const type = this.schema.marks.meta;
+          meta = { owner, mark: type.create({ occurrence: occurrence(type, content.at(-1)?.marks, marks) }) };
+        }
+        marks.push(meta.mark);
+      }
       const tail = piece.nodes.at(-1);
       if (tail?.type === 'lineEnding' || tail instanceof SoftLineBreakSyntax) {
         content.push(this.schema.nodes.lineEnding.createChecked(null, null, marks));
-        offset++;
       } else if (piece.end > piece.start) {
         // Source slices bypass the tokenizer's NUL replacement. Keep its reading when
         // these characters move between a paragraph and a literal block.
-        const value = this.text.slice(piece.start, piece.end).replaceAll('\0', '\uFFFD');
+        const slice = this.text.slice(piece.start, piece.end);
+        const value = decodedYAML ? slice : slice.replaceAll('\0', '\uFFFD');
         content.push(this.schema.text(value, marks));
-        offset += value.length;
       }
     }
     return Fragment.fromArray(content);
   }
+}
+
+/** Only marks touching this boundary can merge with a new one. Reserve the slots
+ * of both the preceding piece and any outer marks opening on this piece. */
+function occurrence(type: MarkType, before: readonly Mark[] | undefined, opening: readonly Mark[]): number {
+  let next = 0;
+  for (const marks of [before ?? [], opening]) {
+    for (const mark of marks) if (mark.type === type) next = Math.max(next, mark.attrs.occurrence + 1);
+  }
+  return next;
+}
+
+/** Count in the host's literal, where a line ending is one space and the
+ * backslash protecting a table pipe takes no space. Only escapes need a map. */
+function formulaOffsets(syntax: InlineExpressionSyntax, attrs: Record<string, unknown>): void {
+  const opening = syntax.openingBraces.end - syntax.openingBraces.start;
+  const first = syntax.children[0];
+  const padded = first instanceof TriviaTokenSyntax && (first.type === 'inlineExpressionPadding' || first.type === 'lineEnding');
+  attrs.openingSize = opening;
+  attrs.bodyOffset = opening + (padded ? 1 : 0);
+  let offset = 0;
+  let gaps: number[] | null = null;
+  for (const piece of syntax.children) {
+    if (piece.type === 'tablePipeEscape') {
+      if (!gaps) gaps = [];
+      gaps.push(offset);
+    } else if (!(piece instanceof TriviaTokenSyntax)) {
+      offset += piece.type === 'lineEnding' ? 1 : piece.end - piece.start;
+    }
+  }
+  attrs.bodyGaps = gaps;
 }
 
 /** Copy the meaning named by the destination spec, leaving defaults to the schema. */
@@ -276,7 +332,7 @@ function attributes(value: object, declared: object | undefined): Record<string,
 /** Classify each edge on the ancestor path by its grammatical slot. */
 function metaChild(node: Syntax, next: Syntax | undefined): boolean {
   if (node instanceof TriviaTokenSyntax) {
-    return node.type === 'codeSpanPadding' || node.type === 'inlineMathPadding' ||
+    return node.type === 'codeSpanPadding' || node.type === 'inlineMathPadding' || node.type === 'inlineExpressionPadding' ||
       node.type === 'resourceWhitespace' || node.type === 'tablePipeEscape';
   }
   if (
@@ -295,6 +351,7 @@ function metaChild(node: Syntax, next: Syntax | undefined): boolean {
   if (node instanceof DelimitedSyntax) return next === node.openingDelimiter || next === node.closingDelimiter;
   if (node instanceof CodeSpanSyntax) return next === node.openingBackticks || next === node.closingBackticks;
   if (node instanceof InlineMathSyntax) return next === node.openingDollars || next === node.closingDollars;
+  if (node instanceof InlineExpressionSyntax) return next === node.openingBraces || next === node.closingBraces;
   if (node instanceof LinkSyntax) {
     if (next === node.openingBracket || next === node.closingBracket || next instanceof InlineClauseSyntax)
       return true;
@@ -309,7 +366,7 @@ function metaChild(node: Syntax, next: Syntax | undefined): boolean {
   if (node instanceof HardLineBreakSyntax) return next === node.marker;
   if (node instanceof WikilinkSyntax || node instanceof WikiEmbedSyntax)
     return next !== (node.alias ?? node.target);
-  if (node instanceof PendingCodeFenceSyntax || node instanceof PendingMathFenceSyntax) return true;
+  if (node instanceof PendingCodeFenceSyntax || node instanceof PendingMathFenceSyntax || node instanceof PendingExpressionFenceSyntax) return true;
   if (node instanceof PendingListMarkerSyntax || node instanceof PendingATXHeadingMarkerSyntax)
     return next === node.marker;
   if (node instanceof PendingBlockQuoteMarkerSyntax)

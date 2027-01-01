@@ -22,7 +22,7 @@ import { mapTextSelection } from '../state/selection.js';
 import { HTMLBlockSyntax, HTMLTagBlockSyntax, ParagraphSyntax, type Parser } from '../syntax/index.js';
 import { convert, outerMargin, realize, update } from '../transform/transform.js';
 import { type HTMLToken, htmlTokens } from './htmlcolor.js';
-import { htmlImages } from './image.js';
+import { readImages } from './image.js';
 
 /** Present parser-owned HTML and follow the block reading of edited HTML source. */
 export function html(): PluginDesc[] {
@@ -131,11 +131,7 @@ class HTMLColors {
   }
 
   read(node: Node, position: number): void {
-    if (!node.isTextblock) {
-      node.forEach((child, offset) => this.read(child, position + 1 + offset));
-      return;
-    }
-    for (const occurrence of htmlImages(node, position + 1)) {
+    for (const occurrence of readImages(node, position + 1, 'html')) {
       if (!isRevealed(this.visible, occurrence)) {
         this.decorations.push(Decoration.inline(occurrence.from, occurrence.to, { class: CONCEALED }));
       }

@@ -7,7 +7,7 @@
 
 import { Fragment, type Node, type NodeType, type ResolvedPos, Slice } from 'prosemirror-model';
 import { ReplaceAroundStep, type Transform } from 'prosemirror-transform';
-import { fieldSource } from '../parse/field.js';
+import { fieldSource, isLiteralField } from '../parse/field.js';
 import { blockAtPosition, blockStorageRange, commonBlockRange, selectableBlocks } from '../state/selection.js';
 import { canonicalTableLines, definitionFrames, footnoteLabelFrame } from '../unparse/frames.js';
 import { defaultUnparseOptions, unparseSlice } from '../unparse/unparse.js';
@@ -41,8 +41,8 @@ export function needsStructuredRemove(doc: Node, from: number, to: number): bool
     )
       return true;
   }
-  const leftLiteral = Boolean(leftType.spec.code || leftType.spec.marks === '');
-  const rightLiteral = Boolean(right.parent.type.spec.code || right.parent.type.spec.marks === '');
+  const leftLiteral = isLiteralField(leftType);
+  const rightLiteral = isLiteralField(right.parent.type);
   if (!leftLiteral && rightLiteral && doc.textBetween(to, right.end()).includes('\n')) return true;
   return false;
 }
@@ -63,7 +63,7 @@ export function removeAcrossFields(tr: Transform, from: number, to: number): num
   }
   // Literal fields hold line endings as text. The conversion has equal width,
   // so the suffix's character positions remain the ones the selection named.
-  if (left.parent.type.spec.code || left.parent.type.spec.marks === '') {
+  if (isLiteralField(left.parent.type)) {
     const endings: number[] = [];
     tr.doc.nodesBetween(to, right.end(), (node, position) => {
       if (node.type === tr.doc.type.schema.nodes.lineEnding) endings.push(position);
@@ -395,7 +395,7 @@ function splitFirstLinePieces(doc: Node, pieces: readonly Shape.Piece[]): {
 
 function rightSuffix(doc: Node, right: ResolvedPos, replaceDepth: number, to: number, leftType: NodeType, authored: Map<Shape, Node>): RightSuffix {
   const nodes = doc.type.schema.nodes;
-  const leftLiteral = Boolean(leftType.spec.code || leftType.spec.marks === '');
+  const leftLiteral = isLiteralField(leftType);
   for (let level = replaceDepth + 1; level < right.depth; level++) {
     const node = right.node(level);
     if (node.type === nodes.linkReferenceDefinition) {
@@ -491,7 +491,7 @@ function footnoteLabelSuffix(fn: Node, right: ResolvedPos, fnLevel: number, repl
 
 function rightTextPieces(doc: Node, right: ResolvedPos, to: number, leftLiteral: boolean): Shape.Piece[] {
   const end = right.end();
-  const rightLiteral = Boolean(right.parent.type.spec.code || right.parent.type.spec.marks === '');
+  const rightLiteral = isLiteralField(right.parent.type);
   if (leftLiteral || !rightLiteral) return [{ kind: 'range', from: to, to: end }];
   const text = doc.textBetween(to, end);
   if (!text.includes('\n')) return [{ kind: 'range', from: to, to: end }];

@@ -8,16 +8,18 @@
 import { Fragment, type Node, type ResolvedPos, Slice } from 'prosemirror-model';
 import { type Command as PMCommand, type EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import { ReplaceStep } from 'prosemirror-transform';
-import type { EditorView } from 'prosemirror-view';
+import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import type { KagamiMD } from '../editor/editor.js';
 import { PluginDesc } from '../editor/plugin.js';
 import { fieldSource, frontMatterSource } from '../parse/field.js';
 import { parseFrontMatter } from '../parse/parse.js';
-import { inferYAMLScalar } from '../parse/scalar.js';
+import { inferYAMLScalar, inYAMLKey, isYAMLStringValue } from '../parse/scalar.js';
+import { type Change, changedRanges, type Changes } from '../state/changes.js';
 import type { CorrectionFields } from '../state/correction.js';
+import { setYAMLReference } from '../state/field.js';
 import { isolateHistory } from '../state/history.js';
 import { compositionCommit, compositionState } from '../state/input.js';
-import { getParser } from '../state/parser.js';
+import { getParser, readYAMLReference, recordYAMLReference } from '../state/parser.js';
 import { blockAtPosition, BlockSelection, commonBlockRange, type SelectableBlock, selectableBlocks, selectedBlocks } from '../state/selection.js';
 import { parseFrontmatterOpening } from '../syntax/index.js';
 import { insert, normalize, remove, replace, update } from '../transform/transform.js';
@@ -30,9 +32,62 @@ import type { YAMLSourceView } from './yamlsourceview.js';
 export function frontmatter(): PluginDesc[] {
   return [
     PluginDesc.viewState(frontmatterState),
+    PluginDesc.viewState(editor => editor?.concealQuotePrefix ? quotePrefixes() : null),
     PluginDesc.viewState(frontmatterInputPlugin),
     PluginDesc.view(propertyViews),
   ];
+}
+
+/** Only mounted views that conceal apostrophes need these spans. Scalar focus controls visibility. */
+function quotePrefixes(): Plugin<DecorationSet> {
+  const key = new PluginKey<DecorationSet>('yaml-quote-prefixes');
+  return new Plugin({
+    key,
+    state: {
+      init(_config, { doc }) {
+        return markPrefixes(doc, DecorationSet.empty, [{ start: 0, end: doc.firstChild?.nodeSize ?? 0 }]);
+      },
+      apply(tr, previous) {
+        if (tr.before.firstChild === tr.doc.firstChild) return previous;
+        const changes = changedRanges(tr.steps, tr.mapping);
+        return markPrefixes(tr.doc, previous.map(changes.mapping, tr.doc), includeYAMLRoleChanges(tr.before, tr.doc, changes));
+      },
+    },
+    props: { decorations: state => key.getState(state) },
+  });
+}
+
+/** Include a retained subtree only when the replacement changed its role as a YAML key or value. */
+export function includeYAMLRoleChanges(before: Node, doc: Node, changes: Changes): readonly Change[] {
+  const first = doc.firstChild;
+  if (!changes.gaps.length || first?.type !== schema.nodes.yamlFrontMatter) return changes.ranges;
+  const moved = changes.gaps.filter(gap =>
+    gap.start < first.nodeSize && gap.start < gap.end &&
+    inYAMLKey(before.resolve(gap.from)) !== inYAMLKey(doc.resolve(gap.start))
+  );
+  return moved.length ? [...changes.ranges, ...moved] : changes.ranges;
+}
+
+/** Recheck the first character of changed values, including a former prefix displaced by typing. */
+function markPrefixes(doc: Node, previous: DecorationSet, ranges: readonly Pick<Change, 'start' | 'end'>[]): DecorationSet {
+  const first = doc.firstChild;
+  if (first?.type !== schema.nodes.yamlFrontMatter) return DecorationSet.empty;
+  const seen = new Set<number>();
+  const removed: Decoration[] = [];
+  const added: Decoration[] = [];
+  for (const { start, end } of ranges) {
+    if (start >= first.nodeSize) continue;
+    doc.nodesBetween(start, Math.min(end, first.nodeSize), (node, position) => {
+      if (node.type !== schema.nodes.yamlScalar) return true;
+      if (seen.has(position)) return false;
+      seen.add(position);
+      removed.push(...previous.find(position, position + node.nodeSize));
+      if (node.firstChild?.text?.[0] === "'" && isYAMLStringValue(doc.resolve(position + 1)))
+        added.push(Decoration.inline(position + 1, position + 2, { class: 'md-yaml-quote-prefix' }));
+      return false;
+    });
+  }
+  return previous.remove(removed).add(doc, added);
 }
 
 /** Normalize frontmatter boolean carets to NodeSelection and cross-field TextSelections to BlockSelection. */
@@ -82,9 +137,15 @@ export function correctFrontmatter(tr: Transaction, fields: CorrectionFields, ol
   }
   for (const position of fields.textblocks(tr)) {
     const node = tr.doc.nodeAt(position)!;
-    if (node.type === schema.nodes.yamlScalar && node.attrs.tag !== 'string') {
-      const tag = inferYAMLScalar(node.textContent);
-      if (tag !== node.attrs.tag) update(tr, position, { tag });
+    if (node.type === schema.nodes.yamlScalar) {
+      if (node.attrs.tag !== 'string') {
+        const tag = inferYAMLScalar(node.textContent);
+        if (tag !== node.attrs.tag) update(tr, position, { tag });
+      }
+      const value = isYAMLStringValue(tr.doc.resolve(position + 1));
+      const reference = value ? readYAMLReference(fields.state, node) : null;
+      setYAMLReference(tr, position, node, reference);
+      if (value && getParser(old).frontmatterReference) recordYAMLReference(tr, position, reference);
     } else if (position === 0 && node.type === schema.nodes.rawFrontMatter) {
       const parsed = getParser(old).parseFile(frontMatterSource(node)).document.frontMatter;
       if (parsed?.type === 'yamlFrontMatter')
@@ -742,16 +803,6 @@ export const toggleFrontmatterBoolean: PMCommand = (state, dispatch) => {
   const tr = setFrontmatterBoolean(state, focus.pos, focus.node.textContent.toLowerCase() !== 'true');
   if (tr) dispatch?.(tr);
   return true;
-};
-
-/** Property type icons are shared by the live view and the drag preview. */
-export const frontmatterTypeIcons: Record<KagamiMD.FrontmatterValueType, string> = {
-  string: '<path d="M12 4v16" /><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /><path d="M9 20h6" />',
-  number: '<line x1="4" x2="20" y1="9" y2="9" /><line x1="4" x2="20" y1="15" y2="15" /><line x1="10" x2="8" y1="3" y2="21" /><line x1="16" x2="14" y1="3" y2="21" />',
-  boolean: '<circle cx="9" cy="12" r="3" /><rect width="20" height="14" x="2" y="5" rx="7" />',
-  null: '<path d="M5 12h14" />',
-  array: '<path d="M16 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-3" /><path d="M8 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h3" />',
-  object: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1" /><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1" />',
 };
 
 /** A YAML node together with its document position. */

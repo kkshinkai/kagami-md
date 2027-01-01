@@ -10,9 +10,9 @@ import { Selection, type SelectionBookmark, TextSelection, type Transaction } fr
 import type { Mappable } from 'prosemirror-transform';
 import { insert, type PositionMapping, remove, replace, type Shape } from '../transform/transform.js';
 import { schema } from '../types/schema.js';
-import { adaptToYAMLTarget, isYAMLCodeBlock, isYAMLTransferNode } from '../unparse/yamltransfer.js';
+import { defaultUnparseOptions } from '../unparse/unparse.js';
+import { isYAMLCodeBlock, isYAMLTransferNode, YAMLTargetAdapter } from '../unparse/yamltransfer.js';
 import { meaning } from './meaning.js';
-import { defaultParser } from './parser.js';
 
 /** An interval of complete blocks in the document. */
 export interface BlockRange {
@@ -105,10 +105,8 @@ export class BlockSelection extends Selection {
       tr.setSelection(Selection.near(tr.doc.resolve(tr.mapping.slice(start).map(target.to, -1)), -1));
       return;
     }
-    const inline = content.content.content.every(node => node.isInline);
-    const insertParent = tr.doc.resolve(target.from).parent;
     const beforeSize = tr.doc.content.size;
-    const caretAfter = insertReplacementContent(tr, target.from, insertParent, content, inline);
+    const caretAfter = insertReplacementContent(tr, tr.doc.resolve(target.from), content);
     const size = tr.doc.content.size - beforeSize;
     if (target.to > target.from) {
       remove(tr, target.from + size, target.to + size);
@@ -170,29 +168,38 @@ function replacementTargetRange(doc: Node, selection: BlockSelection, content: S
   return storageRange;
 }
 
-/** Insert `content` at `targetFrom` inside `insertParent`, returning the caret position inside a created YAML scalar or `null`. */
-function insertReplacementContent(
-  tr: Transaction,
-  targetFrom: number,
-  insertParent: Node,
-  content: Slice,
-  inline: boolean,
-): number | null {
+/** Insert a closed replacement, returning the caret inside any newly created field. */
+function insertReplacementContent(tr: Transaction, $target: ResolvedPos, content: Slice): number | null {
+  const { pos: targetFrom, parent: insertParent } = $target;
+  const inline = content.content.content.every(node => node.isInline);
   const trSchema = tr.doc.type.schema;
   const { yamlMapping, yamlPair, yamlScalar, yamlSequence } = trSchema.nodes;
-  if (inline) {
+  if (insertParent.type === yamlMapping || insertParent.type === yamlSequence) {
+    // A clipboard or drop command has already adapted its entries with the
+    // source document's options. Native Selection.replace has only the transaction.
+    if (insertParent.type.validContent(content.content)) {
+      replace(tr, targetFrom, targetFrom, content);
+      return null;
+    }
+    const adapter = new YAMLTargetAdapter($target, defaultUnparseOptions);
+    if (!inline) {
+      const target = insertParent.type === yamlSequence ? 'sequence' : 'mapping';
+      const entries = adapter.adapt(content.content.content, target).nodes;
+      if (entries.length) replace(tr, targetFrom, targetFrom, new Slice(Fragment.fromArray(entries), 0, 0));
+      return null;
+    }
+    // Typing starts a new key in a mapping, or a new value in a sequence.
+    const field = adapter.stringFromSource(content.content.content);
     if (insertParent.type === yamlMapping) {
-      const key = yamlScalar.create({ tag: 'string' }, content.content);
       const value = yamlScalar.create({ tag: 'string' });
-      insert(tr, targetFrom, yamlPair, {}, Fragment.fromArray([key, value]));
-      const found = Selection.findFrom(tr.doc.resolve(targetFrom), 1, true);
-      return found ? found.$from.end() : null;
+      insert(tr, targetFrom, yamlPair, {}, Fragment.fromArray([field, value]));
+    } else {
+      insert(tr, targetFrom, yamlScalar, { tag: 'string' }, field.content);
     }
-    if (insertParent.type === yamlSequence) {
-      insert(tr, targetFrom, yamlScalar, { tag: 'string' }, content.content);
-      const found = Selection.findFrom(tr.doc.resolve(targetFrom), 1, true);
-      return found ? found.$from.end() : null;
-    }
+    const found = Selection.findFrom(tr.doc.resolve(targetFrom), 1, true);
+    return found ? found.$from.end() : null;
+  }
+  if (inline) {
     if (insertParent.type.isInGroup('list')) {
       const paragraph = trSchema.nodes.paragraph.create(null, paragraphInlineContent(content.content, trSchema));
       insert(tr, targetFrom, trSchema.nodes.listItem, { checked: null }, Fragment.from(paragraph));
@@ -209,7 +216,7 @@ function insertReplacementContent(
   return null;
 }
 
-/** Insert one block node at `pos`, adapting foreign blocks when `insertParent` is a YAML collection or list. */
+/** Insert one block node at `pos`, adapting foreign blocks when `insertParent` is a list. */
 function insertReplacementNode(
   tr: Transaction,
   pos: number,
@@ -217,22 +224,7 @@ function insertReplacementNode(
   node: Node,
   trSchema: Schema,
 ): void {
-  const { listItem, yamlMapping, yamlPair, yamlSequence } = trSchema.nodes;
-  if (insertParent.type === yamlMapping || insertParent.type === yamlSequence) {
-    // Already compatible YAML entries keep their own explicit tag and quote spelling instead of copying neighbor frames.
-    const compatible = (insertParent.type === yamlMapping && node.type === yamlPair) ||
-      (insertParent.type === yamlSequence && node.type.isInGroup('yamlNode'));
-    if (compatible) {
-      replace(tr, pos, pos, new Slice(Fragment.from(node), 0, 0));
-      return;
-    }
-    const target = insertParent.type === yamlSequence ? 'sequence' : 'mapping';
-    const adapted = adaptToYAMLTarget([node], target, trSchema, { parser: defaultParser });
-    if (adapted.nodes.length > 0) {
-      replace(tr, pos, pos, new Slice(Fragment.fromArray(adapted.nodes), 0, 0));
-    }
-    return;
-  }
+  const { listItem } = trSchema.nodes;
   if (insertParent.type.isInGroup('list')) {
     if (node.type === listItem) {
       insert(tr, pos, listItem, meaning(node), node.content);
@@ -325,11 +317,8 @@ export function selectableBlocks(doc: Node, range?: BlockRange): SelectableBlock
 /** Flattened and parent-linked interaction tree over all selectable blocks intersecting `[from, to]`. */
 class BlockTree {
   readonly blocks: SelectableBlock[] = [];
-  constructor(doc: Node, from = 0, to = doc.content.size) {
-    doc.forEach((node, offset) => {
-      if (offset + node.nodeSize <= from || offset >= to) return;
-      this.read(node, offset, null, false);
-    });
+  constructor(doc: Node, private readonly from = 0, private readonly to = doc.content.size) {
+    this.children(doc, 0, null);
   }
 
   read(node: Node, from: number, parent: SelectableBlock | null, sequenceMember: boolean): void {
@@ -340,7 +329,7 @@ class BlockTree {
         (type === schema.nodes.yamlFrontMatter || type === schema.nodes.yamlMapping ||
           type === schema.nodes.yamlSequence)
     ) {
-      this.children(node, from, parent);
+      this.children(node, from + 1, parent);
     } else if (isSelectable(node, sequenceMember)) {
       const to = from + node.nodeSize;
       const sequence = childSequenceRange(node, from, to);
@@ -356,13 +345,17 @@ class BlockTree {
       this.blocks.push(block);
       parent?.children.push(block);
       if (sequence || (type === schema.nodes.yamlPair && node.child(0).type.isInGroup('yamlCollection'))) {
-        this.children(node, from, block);
+        this.children(node, from + 1, block);
       }
     }
   }
 
-  children(node: Node, from: number, parent: SelectableBlock | null): void {
-    node.forEach((child, offset) => this.read(child, from + offset + 1, parent, node.type === schema.nodes.yamlSequence));
+  children(node: Node, start: number, parent: SelectableBlock | null): void {
+    const end = Math.min(node.content.size, this.to - start);
+    node.nodesBetween(Math.max(0, this.from - start), end, (child, offset) => {
+      this.read(child, start + offset, parent, node.type === schema.nodes.yamlSequence);
+      return false;
+    });
   }
 
   frontier(range: BlockRange): SelectableBlock[] {
@@ -490,7 +483,7 @@ export function blockStorageRange(doc: Node, range: BlockRange): BlockRange {
  * the resulting group's authority to the handles of those siblings' descendants. */
 export function blockRangeForHandle(doc: Node, selection: Selection, owner: BlockRange): BlockRange {
   if (selection.empty) return { from: owner.from, to: owner.to };
-  const tree = new BlockTree(doc);
+  const tree = new BlockTree(doc, selection.from, selection.to);
   let range: BlockRange | null = selection;
   if (!isBlockRange(doc, selection.from, selection.to)) {
     const start = blockAtPosition(tree.blocks, selection.from);

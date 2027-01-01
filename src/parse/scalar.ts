@@ -5,10 +5,25 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { ResolvedPos } from 'prosemirror-model';
 import { Parser, YAMLFrontMatterSyntax, YAMLScalarSyntax } from '../syntax/index.js';
 import type { SourcePiece } from './tree.js';
 
 const yamlParser = new Parser({ target: 'editor' });
+
+/** The node at this position belongs to a key if any enclosing pair uses it in its first slot. */
+export function inYAMLKey(at: ResolvedPos): boolean {
+  const pair = at.doc.type.schema.nodes.yamlPair;
+  for (let depth = at.depth; depth > 0; depth--) {
+    if (at.node(depth).type === pair && at.index(depth) === 0) return true;
+  }
+  return false;
+}
+
+/** A scalar inside a collection used as a mapping key still belongs to the key. */
+export function isYAMLStringValue(at: ResolvedPos): boolean {
+  return at.parent.type === at.doc.type.schema.nodes.yamlScalar && at.parent.attrs.tag === 'string' && !inYAMLKey(at);
+}
 
 /** The YAML reader's interpretation of an unquoted scalar field. */
 type ScalarTag = 'string' | 'integer' | 'float' | 'boolean' | 'null';

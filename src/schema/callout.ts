@@ -8,7 +8,7 @@
 import type { Node } from 'prosemirror-model';
 import { type Command as PMCommand, type EditorState, Plugin, Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import type { EditorView, ViewMutationRecord } from 'prosemirror-view';
-import { type BlockView, type HandleTarget, nodeView, registerBlockView, registerNodeView } from '../editor/blockview.js';
+import { type BlockView, editableControls, type HandleTarget, nodeView, registerBlockView, registerNodeView } from '../editor/blockview.js';
 import type { DOMNode } from '../editor/dom.js';
 import type { KagamiMD } from '../editor/editor.js';
 import { routeHistoryKey } from '../editor/input.js';
@@ -47,15 +47,7 @@ function calloutView(editor?: KagamiMD): Plugin {
         },
       },
     },
-    view(view) {
-      return {
-        update() {
-          for (const title of titles) {
-            if (title.view === view) title.sync();
-          }
-        },
-      };
-    },
+    view: view => ({ update: editableControls(view, titles) }),
   });
 }
 
@@ -111,7 +103,7 @@ export const calloutTriggerSource: TriggerSource = {
     ) {
       return null;
     }
-    const declaration = field.parse(field.source, true).find(node => node instanceof CalloutDeclarationSyntax);
+    const declaration = field.parse(field.source, true).syntax.find(node => node instanceof CalloutDeclarationSyntax);
     const closing = declaration instanceof CalloutDeclarationSyntax
       ? declaration.closing.start
       : field.source.indexOf(']', caret);
@@ -128,14 +120,14 @@ export const calloutTriggerSource: TriggerSource = {
     // A callout declaration must end the line or precede horizontal whitespace, so `[!]Title` needs one space.
     const separator = tail && !/^[ \t\r\n]/.test(tail) ? ' ' : '';
     const replacement = marker + separator;
-    const source = field.replace(prompt.from, prompt.to, replacement);
-    if (source === null) return null;
-    const declaration = field.parse(source, true).find(node => node instanceof CalloutDeclarationSyntax);
+    const candidate = field.replace(prompt.from, prompt.to, replacement, true);
+    if (!candidate) return null;
+    const declaration = candidate.syntax.find(node => node instanceof CalloutDeclarationSyntax);
     const valid = prompt.from === field.start &&
       declaration instanceof CalloutDeclarationSyntax &&
       declaration.calloutType === value &&
-      source.slice(declaration.start, declaration.closing.end) === marker;
-    return valid ? replacement : null;
+      candidate.source.slice(declaration.start, declaration.closing.end) === marker;
+    return valid ? candidate.apply() : null;
   },
   same: () => true,
   snapshot: (id, prompt, rect) => ({
@@ -489,8 +481,12 @@ class TitleView implements BlockView {
     ) {
       this.dom.replaceChildren(this.contentDOM, this.mount);
     }
-    const type = this.calloutType;
     this.button.disabled = !this.view.editable;
+    this.setType(this.calloutType);
+  }
+
+  /** The parent can change type without ProseMirror updating the title node. */
+  setType(type: KagamiMD.CalloutType): void {
     if (this.icon.dataset.kind !== type) {
       this.icon.dataset.kind = type;
       this.icon.innerHTML = calloutIcons[type];
@@ -556,7 +552,11 @@ function calloutFrameView(initial: Node, view: EditorView): BlockView {
     },
     update(node) {
       if (node.type !== initial.type) return false;
-      draw(node);
+      if (contentDOM.dataset.callout !== node.attrs.calloutType) {
+        draw(node);
+        const title = contentDOM.firstElementChild && nodeView(contentDOM.firstElementChild);
+        if (title instanceof TitleView) title.setType(node.attrs.calloutType);
+      }
       return true;
     },
     ignoreMutation: mutation => mutation.type === 'attributes' && mutation.target === contentDOM,

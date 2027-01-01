@@ -6,7 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Node } from 'prosemirror-model';
-import { Document, isScalar, type Node as YAMLNode, Pair, parseDocument, Scalar, type ScalarTag, YAMLMap, YAMLSeq } from 'yaml';
+import { Document, isScalar, type Node as YAMLNode, type Pair, parseDocument, Scalar, type ScalarTag, YAMLMap, YAMLSeq } from 'yaml';
 import type { YAMLPairSpelling } from '../syntax/index.js';
 import { schema } from '../types/schema.js';
 import { SpelledPair } from './yamlpair.js';
@@ -86,11 +86,20 @@ class YAMLContext {
     value.commentBefore = spelling?.commentBefore ?? undefined;
     value.comment = spelling?.trailingComment ?? undefined;
     value.spaceBefore = spelling?.blankLineBefore ?? false;
-    if (spelling?.explicitTag) {
-      const probe = parseDocument(spelling.explicitTag + ' null', { schema: 'core' });
-      value.tag = probe.contents?.tag;
-    }
+    if (spelling?.explicitTag) value.tag = this.explicitTag(value, spelling.explicitTag);
     return value;
+  }
+
+  /** Retention can write an edit before the scalar's attributes catch up. An explicit tag
+   * selects a stringifier, so check both the value and its spelling against the core schema. */
+  private explicitTag(value: YAMLNode, spelling: string): string | undefined {
+    const tag = this.document.directives?.tagName(spelling, message => { throw new RangeError(message); });
+    if (!tag) return;
+    if (!isScalar(value) || tag === '!') return tag;
+    for (const candidate of this.document.schema.tags) {
+      if (candidate.tag !== tag || !candidate.identify?.(value.value)) continue;
+      if (!candidate.test || candidate.test.test(value.source ?? '')) return tag;
+    }
   }
 
   private value(node: Node, inFlow: boolean, inFlowSequence: boolean): YAMLNode {

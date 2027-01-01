@@ -11,6 +11,7 @@ import {
   PendingATXHeadingMarkerSyntax,
   PendingBlockQuoteMarkerSyntax,
   PendingCodeFenceSyntax,
+  PendingExpressionFenceSyntax,
   PendingFootnoteLabelSyntax,
   PendingHTMLBlockSyntax,
   PendingListMarkerSyntax,
@@ -81,6 +82,8 @@ class PendingCompiler {
         return this.codeFence(enter, tokens);
       case 'mathFlow':
         return this.mathFence(enter, tokens);
+      case 'expressionFlow':
+        return this.expressionFence(block, tokens);
       case types.listOrdered:
       case types.listUnordered:
         return this.listMarker(block, tokens);
@@ -186,6 +189,31 @@ class PendingCompiler {
       ? new DelimiterTokenSyntax('mathMeta', meta.start.offset, meta.end.offset)
       : null;
     return pendingMathFence;
+  }
+
+  /** An opening expression fence, alone on its line. */
+  expressionFence(block: Token, tokens: Array<Token>): PendingExpressionFenceSyntax | undefined {
+    if (block.start.line !== block.end.line) {
+      return;
+    }
+
+    const fence = get(tokens, 'expressionFlowFenceSequence');
+    const pendingExpressionFence = new PendingExpressionFenceSyntax();
+    pendingExpressionFence.start = block.start.offset;
+    pendingExpressionFence.end = block.end.offset;
+    pendingExpressionFence.fence = new DelimiterTokenSyntax(
+      'expressionFence',
+      fence.start.offset,
+      fence.end.offset
+    );
+    for (const token of tokens) {
+      if (token.type === types.whitespace) {
+        pendingExpressionFence.separators.push(
+          new TriviaTokenSyntax('expressionFenceWhitespace', token.start.offset, token.end.offset)
+        );
+      }
+    }
+    return pendingExpressionFence;
   }
 
   /** One list marker, and nothing after it. */

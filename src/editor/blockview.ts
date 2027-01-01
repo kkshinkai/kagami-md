@@ -35,6 +35,16 @@ export interface ChildSequence {
   readonly trailing: HTMLElement;
 }
 
+/** Node updates paint local changes. Only an editability change reaches all mounted controls. */
+export function editableControls(view: EditorView, controls: ReadonlySet<{ readonly view: EditorView; sync(): void; }>): () => void {
+  let editable = view.editable;
+  return () => {
+    if (editable === view.editable) return;
+    editable = view.editable;
+    for (const control of controls) if (control.view === view) control.sync();
+  };
+}
+
 interface ViewDOM extends HTMLElement {
   kagamiView?: BlockView;
 }

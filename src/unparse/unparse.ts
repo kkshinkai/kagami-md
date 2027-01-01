@@ -8,15 +8,13 @@
 import { Fragment, type Node, type ResolvedPos, type Slice } from 'prosemirror-model';
 import { fieldSource, frontMatterSource, splitDestinationSpace } from '../parse/field.js';
 import { type RetainedBlock, RetainedList } from '../source/index.js';
-import { type CalloutSpelling, fitsIndentedCode, fitsOnMarkerLine, type FootnoteDefinitionSpelling, htmlBlockEnds, isLinkDestination, isLinkTitle, longestClosingFence, type MathBlockSpelling, measureWidth, needsEdgeMark, paragraphReactions, Parser, repairPhrasing, startsLinkTitle, type TableSpelling } from '../syntax/index.js';
+import { type CalloutSpelling, type FenceSpelling, fitsIndentedCode, type FootnoteDefinitionSpelling, htmlBlockEnds, isLinkDestination, isLinkTitle, longestClosingFence, type MathBlockSpelling, measureWidth, Parser, startsLinkTitle, type TableSpelling } from '../syntax/index.js';
 import { type CodeSpelling, type HeadingSpelling, pendingMarks, schema } from '../types/schema.js';
 import { after, blanks, definitionFrames, expressesEmpty, footnoteLabelFrame, indentation, inlineNode, itemMarker, itemPattern, listPattern, quoteMarker } from './frames.js';
 import { frontMatterFence, markerPattern, opensAfterMarker } from './markers.js';
 import { blockBoundary, type BoundaryParent, boundaryRange, constrainBoundary, requestedBoundary } from './separators.js';
 import { Closing, type DisambiguationContext, type Opening, type Unparsed } from './unparsed.js';
 import { unparseFrontMatter, unparseYAML } from './yaml.js';
-
-const dropsChildParser = new Parser({ target: 'editor' });
 
 /** Write a block's body and its exposure to neighboring blocks. */
 export function unparse(node: Node, context: DisambiguationContext, options: unparse.Options): Unparsed {
@@ -25,7 +23,7 @@ export function unparse(node: Node, context: DisambiguationContext, options: unp
 
 export namespace unparse {
   /** How empty blocks and the spaces that begin a text are written (private-docs/design/fewer-edge-marks.md). */
-  export interface Options {
+  export interface Preferences {
     /** Which empty paragraphs are kept with the edge mark. */
     readonly keepEmptyParagraph: 'keep-all-with-zwsp' | 'keep-non-final-with-zwsp' | 'keep-enclosed-with-zwsp' | 'remove-all';
     /** Whether an empty Setext heading keeps its form with the mark or is written as ATX. */
@@ -33,27 +31,24 @@ export namespace unparse {
     /** Whether starting spaces and tabs are trimmed or kept with the mark. */
     readonly keepStartingSpaceOrTab: 'trim' | 'keep-with-zwsp';
   }
+
+  /** Every spelling decision uses the same grammar that will read it back. */
+  export interface Options extends Preferences {
+    readonly parser: Parser;
+  }
 }
 
 /** What is written when nothing is said. */
 export const defaultUnparseOptions: unparse.Options = {
+  parser: new Parser({ target: 'editor' }),
   keepEmptyParagraph: 'keep-non-final-with-zwsp',
   keepEmptySetextHeading: 'keep-with-zwsp',
   keepStartingSpaceOrTab: 'keep-with-zwsp',
 };
 
 /** Write a block as the only block of a file, as an export shows its source. */
-export function unparseAlone(node: Node): Unparsed {
-  return unparse(node, {
-    column: 0,
-    laterColumn: 0,
-    preceding: null,
-    followed: false,
-    terminated: false,
-    parent: schema.nodes.document.create(null, node),
-    index: 0,
-    loose: true,
-  }, defaultUnparseOptions);
+export function unparseAlone(node: Node, parser: Parser = defaultUnparseOptions.parser): Unparsed {
+  return unparse(node, { column: 0, laterColumn: 0, preceding: null, followed: false, terminated: false, parent: schema.nodes.document.create(null, node), index: 0, loose: true }, { ...defaultUnparseOptions, parser });
 }
 
 /**
@@ -233,7 +228,7 @@ export function dropsChild(parent: Node, index: number, kept: boolean, preceded:
   const taskMarker = parent.type === schema.nodes.listItem && parent.attrs.checked === null;
   const calloutDeclaration = parent.type === schema.nodes.blockQuote;
   if (!taskMarker && !calloutDeclaration) return true;
-  const reading = dropsChildParser.transduce(writtenFieldText(next, options), {
+  const reading = options.parser.transduce(writtenFieldText(next, options), {
     phrasing: 'paragraph',
     settle: true,
     firstInListItem: taskMarker,
@@ -263,6 +258,8 @@ class UnparseContext {
         return this.code(node, context, margin);
       case schema.nodes.mathBlock:
         return this.math(node, context, margin);
+      case schema.nodes.expressionBlock:
+        return this.expression(node, context, margin);
       case schema.nodes.htmlBlock:
       case schema.nodes.htmlTagBlock: {
         const condition = node.type === schema.nodes.htmlTagBlock ? 7 : node.attrs.startCondition;
@@ -365,16 +362,16 @@ class UnparseContext {
   private paragraph(node: Node, context: DisambiguationContext, margin: string): Unparsed {
     let text = writtenFieldText(node, this.options);
     if (this.clipboard) {
-      for (const repair of repairPhrasing(text, 'paragraph', { escapeBlocks: true }).reverse())
+      for (const repair of this.options.parser.repairPhrasing(text, 'paragraph', { escapeBlocks: true }).reverse())
         text = text.slice(0, repair.start) + repair.insert + text.slice(repair.end);
     }
     const { parent, index } = context;
-    const edge = (text || !expressesEmpty(parent, index)) && needsEdgeMark(text, 'paragraph', {
+    const edge = (text || !expressesEmpty(parent, index)) && this.options.parser.needsEdgeMark(text, 'paragraph', {
         taskMarker: !context.preceding && parent.type === schema.nodes.listItem && parent.attrs.checked === null,
         calloutDeclaration: !context.preceding && parent.type === schema.nodes.blockQuote,
       }) ? '\u200b' : '';
     const pending = pendingLines(node);
-    const reactions = new Set(paragraphReactions(text, context.laterColumn).filter(line => !pending.has(line)));
+    const reactions = new Set(this.options.parser.paragraphReactions(text, context.laterColumn).filter(line => !pending.has(line)));
     const lines = text.split('\n');
     for (let index = 0; index < lines.length; index++) if (reactions.has(index)) lines[index] = '    ' + lines[index];
     let body = margin + edge + lines.join('\n');
@@ -391,7 +388,7 @@ class UnparseContext {
     const spelling: HeadingSpelling | null = converted ? null : node.attrs.spelling;
     const atx = node.attrs.form === 'atx' || converted;
     const kind = atx ? 'atxHeading' : 'paragraph';
-    const edge = (text || !atx) && needsEdgeMark(text, kind) ? '\u200b' : '';
+    const edge = (text || !atx) && this.options.parser.needsEdgeMark(text, kind) ? '\u200b' : '';
     if (atx) {
       const close = spelling?.closingSequence;
       const head = '#'.repeat(node.attrs.level) + (spelling?.whitespaceAfterMarker || (text ? ' ' : ''));
@@ -442,6 +439,16 @@ class UnparseContext {
     const fence = closingFence(spelling?.fence ?? '$$', node.textContent, 2, column);
     const close = fenceClose(spelling?.closingFence, fence, node.textContent, context);
     return this.fenced(node, fence + (spelling?.whitespaceAfterFence ?? '') + (spelling?.meta ?? ''), close === null ? null : ' '.repeat(spelling?.spacesBeforeClosingFence ?? 0) + close, margin, context);
+  }
+
+  /** The opening brace run must outgrow every possible closing line in the literal body. */
+  private expression(node: Node, context: DisambiguationContext, margin: string): Unparsed {
+    const spelling: FenceSpelling | null = node.attrs.spelling;
+    const column = context.laterColumn + continuationMargin(context, margin).length;
+    const width = Math.max(spelling?.fence.length ?? 2, longestClosingFence(node.textContent, '}', column) + 1);
+    const open = '{'.repeat(width) + (spelling?.whitespaceAfterFence ?? '');
+    const close = fenceClose(spelling?.closingFence, '}'.repeat(width), node.textContent, context);
+    return this.fenced(node, open, close === null ? null : ' '.repeat(spelling?.spacesBeforeClosingFence ?? 0) + close, margin, context);
   }
 
   private quote(node: Node, context: DisambiguationContext, margin: string): Unparsed {
@@ -526,7 +533,7 @@ class UnparseContext {
     const children = writtenChildren(node, 1, this.options);
     if (!children.length) return written(headMargin + head, 'footnoteDefinition', context.column + margin.length, false, { ...Closing.none, continuation: context.laterColumn + 4 });
     const first = node.child(children[0]!);
-    const marginAffectsBody = first.type === schema.nodes.codeBlock || first.type === schema.nodes.mathBlock ||
+    const marginAffectsBody = first.type === schema.nodes.codeBlock || first.type === schema.nodes.mathBlock || first.type === schema.nodes.expressionBlock ||
       first.type.isInGroup('list');
     const compact = spelling?.startsOnLabelLine !== false && !indentedCode(first) &&
       !(marginAffectsBody && openingIndent(first) > 0);
@@ -566,7 +573,7 @@ class UnparseContext {
     for (let index = 0; index < rows.length; index++) {
       const cells = rows[index]!.content.content.map((cell, column) => {
         const text = writtenFieldText(cell.child(0), this.options);
-        const edge = text && needsEdgeMark(text, 'tableCell') ? '\u200b' : '';
+        const edge = text && this.options.parser.needsEdgeMark(text, 'tableCell') ? '\u200b' : '';
         let result = (padding === 'none' ? '' : ' ') + edge + text;
         if (padding === 'aligned') result += ' '.repeat(widths[column]! - measureWidth(text).width);
         return result + (padding === 'none' ? '' : ' ');
@@ -693,7 +700,7 @@ class ItemContext {
     const markerLine = this.node.attrs.spelling?.startsOnMarkerLine !== false;
     let compact = markerLine && !openingBreak;
     let body = this.body(compact, this.loose);
-    if (compact && !fitsOnMarkerLine(this.margin + this.head, body.body.split('\n', 1)[0]!, this.context.column)) {
+    if (compact && !this.writer.options.parser.fitsOnMarkerLine(this.margin + this.head, body.body.split('\n', 1)[0]!, this.context.column)) {
       compact = false;
       body = this.body(false, this.loose);
     }
@@ -888,6 +895,7 @@ function literalTabs(node: Node): boolean {
   switch (node.type) {
     case schema.nodes.codeBlock:
     case schema.nodes.mathBlock:
+    case schema.nodes.expressionBlock:
     case schema.nodes.htmlBlock:
     case schema.nodes.htmlTagBlock:
       return node.textContent.split('\n').some(line => /^[ \t]*\t/.test(line));

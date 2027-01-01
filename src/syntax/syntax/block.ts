@@ -18,6 +18,8 @@ import type {
   InlineSyntax,
   LinkTitleStartSyntax,
   StringSegmentSyntax,
+  TagSyntax,
+  WikilinkSyntax,
 } from './inline.js';
 
 export interface DocumentSpelling {
@@ -69,7 +71,7 @@ export interface SetextUnderlineSpelling {
 }
 
 export interface FenceSpelling {
-  /** The opening fence as written, ```` ``` ````, `~~~~` or `$$`. */
+  /** The opening fence as written, ```` ``` ````, `~~~~`, `$$` or `{{`. */
   fence: string;
   /** What stands between the opening fence and the info string or meta. */
   whitespaceAfterFence: string;
@@ -543,6 +545,8 @@ export class YAMLScalarSyntax extends YAMLNodeSyntax {
    * and indentation gone, before the tag gives it a meaning. `0x1F` is `"0x1F"`, `~` is `"~"`.
    */
   content = '';
+  /** A separate reading in decoded string offsets. File positions belong to the scalar. */
+  reference: YAMLScalarSyntax.Reference | null = null;
   declare spelling: YAMLScalarSpelling;
 
   protected override childNodes(): ReadonlyArray<never> {
@@ -555,6 +559,13 @@ export class YAMLScalarSyntax extends YAMLNodeSyntax {
 }
 
 export namespace YAMLScalarSyntax {
+  export interface Reference {
+    readonly node: TagSyntax | WikilinkSyntax;
+    /** Includes the spaces on either side, so the frontier covers the whole value. */
+    readonly frontier: Frontier;
+  }
+
+  export type ReadReference = (value: string) => Reference | null;
   export type Tag = 'string' | 'integer' | 'float' | 'boolean' | 'null';
   export type Style = 'plain' | 'singleQuoted' | 'doubleQuoted' | 'literal' | 'folded';
 }
@@ -747,6 +758,16 @@ export class MathBlockSyntax extends LiteralBlockSyntax {
 
   override accept<R>(visitor: SyntaxVisitor<R>): R {
     return visitor.visitMathBlock(this);
+  }
+}
+
+/** A host expression between two brace fences. */
+export class ExpressionBlockSyntax extends LiteralBlockSyntax {
+  readonly type = 'expressionBlock' as const;
+  declare spelling: BlockSpelling & FenceSpelling;
+
+  override accept<R>(visitor: SyntaxVisitor<R>): R {
+    return visitor.visitExpressionBlock(this);
   }
 }
 

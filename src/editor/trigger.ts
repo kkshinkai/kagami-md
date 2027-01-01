@@ -6,7 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isHistoryTransaction } from 'prosemirror-history';
-import { type EditorState, Plugin, PluginKey, type PluginView, TextSelection, type Transaction } from 'prosemirror-state';
+import { type EditorState, Plugin, PluginKey, type PluginView, type Transaction } from 'prosemirror-state';
 import { type Mapping, ReplaceStep } from 'prosemirror-transform';
 import type { EditorView } from 'prosemirror-view';
 import { isFormattingTransaction } from '../schema/format.js';
@@ -14,6 +14,7 @@ import type { EditorLoc } from '../source/index.js';
 import { isolateHistory, restoringHistory } from '../state/history.js';
 import { compositionCommit, compositionState } from '../state/input.js';
 import type { KagamiMD } from './editor.js';
+import { type LayoutSubscription, observeLayout } from './layout.js';
 import { sameRect, toRect } from './widget.js';
 
 let nextTriggerId = 0;
@@ -31,8 +32,8 @@ export interface TriggerSource<P extends TriggerPrompt = TriggerPrompt> {
   readonly type: 'tag' | 'wikilink' | 'callout';
   /** Recognize a prompt at the caret, or return null. */
   match(state: EditorState): P | null;
-  /** Validate the host choice and spell the replacement text, or return null. */
-  apply(value: string, prompt: P, state: EditorState): string | null;
+  /** Prepare the validated replacement and its caret, or return null. */
+  apply(value: string, prompt: P, state: EditorState): Transaction | null;
   /** Compare the syntax-specific parts of two prompts. */
   same(a: P, b: P): boolean;
   /** Describe this occurrence using only JSON values. */
@@ -120,19 +121,15 @@ export class TriggerController {
     const current = this.currentActive(view);
     if (!current || current.id !== triggerId) return false;
     const { active } = current;
-    const state = view.state;
-    const prompt = active.source.match(state);
-    if (!prompt || prompt.from !== active.prompt.from || !sameTriggerPrompt(active.source, prompt, active.prompt)) {
-      return false;
-    }
-    const replacement = active.source.apply(value, prompt, state);
-    if (replacement === null) return false;
-    return this.editor.state.runCommand((currentState, dispatch) => {
+    return this.editor.state.runCommand((state, dispatch) => {
+      const prompt = active.source.match(state);
+      if (!prompt || prompt.from !== active.prompt.from || !sameTriggerPrompt(active.source, prompt, active.prompt))
+        return false;
+      const transaction = active.source.apply(value, prompt, state);
+      if (!transaction) return false;
       if (dispatch) {
-        const transaction = isolateHistory(currentState.tr).insertText(replacement, prompt.from, prompt.to);
-        transaction.setSelection(TextSelection.create(transaction.doc, prompt.from + replacement.length));
         const meta: TriggerMeta = { kind: 'clear' };
-        dispatch(transaction.setMeta(triggerKey, meta).scrollIntoView());
+        dispatch(isolateHistory(transaction).setMeta(triggerKey, meta).scrollIntoView());
       }
       return true;
     });
@@ -189,23 +186,15 @@ export class TriggerController {
 
 /** Publish committed session changes and observe caret geometry in the mounted document. */
 class TriggerPluginView implements PluginView {
-  private document: Document;
-  private win: Window | null;
-  private viewport: VisualViewport | null;
+  private layout?: LayoutSubscription;
   private published: KagamiMD.Trigger | null = null;
   private scheduled = false;
   private destroyed = false;
 
-  /** Bind geometry invalidation to this view's initial window and viewport. */
   constructor(
     private readonly controller: TriggerController,
     readonly view: EditorView,
-  ) {
-    this.document = view.dom.ownerDocument;
-    this.win = this.document.defaultView;
-    this.viewport = this.win?.visualViewport ?? null;
-    this.listen(true);
-  }
+  ) {}
 
   /** Measure the active caret only while its session is available to commands. */
   read(): KagamiMD.Trigger | null {
@@ -217,17 +206,13 @@ class TriggerPluginView implements PluginView {
 
   /** Expire any previous widget synchronously, then coalesce publication of the new caret geometry. */
   update(): void {
-    const document = this.view.dom.ownerDocument;
-    const win = document.defaultView;
-    const viewport = win?.visualViewport ?? null;
-    if (document !== this.document || win !== this.win || viewport !== this.viewport) {
-      this.listen(false);
-      this.document = document;
-      this.win = win;
-      this.viewport = viewport;
-      this.listen(true);
-    }
     const current = this.controller.currentActive(this.view);
+    if (current) {
+      this.layout ??= observeLayout(this.view.dom, this.schedule);
+    } else {
+      this.layout?.destroy();
+      this.layout = undefined;
+    }
     this.controller.syncWidget(current && this.controller.isLive(this.view) ? current.id : null);
     this.schedule();
   }
@@ -238,23 +223,8 @@ class TriggerPluginView implements PluginView {
     this.destroyed = true;
     this.controller.syncWidget(null);
     this.controller.detach(this);
-    this.listen(false);
+    this.layout?.destroy();
     this.published = null;
-  }
-
-  /** Listen for changes to layout-viewport coordinates and visual-viewport scrolling or resizing. */
-  private listen(add: boolean): void {
-    if (add) {
-      this.win?.addEventListener('resize', this.schedule);
-      this.document.addEventListener('scroll', this.schedule, true);
-      this.viewport?.addEventListener('resize', this.schedule);
-      this.viewport?.addEventListener('scroll', this.schedule);
-    } else {
-      this.win?.removeEventListener('resize', this.schedule);
-      this.document.removeEventListener('scroll', this.schedule, true);
-      this.viewport?.removeEventListener('resize', this.schedule);
-      this.viewport?.removeEventListener('scroll', this.schedule);
-    }
   }
 
   /** Publish at most once per microtask after state and layout changes settle. */

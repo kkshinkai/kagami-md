@@ -8,15 +8,17 @@
 import { DOMSerializer, type Mark, type Node } from 'prosemirror-model';
 import type { EditorView } from 'prosemirror-view';
 import { localScale } from '../editor/coords.js';
+import { cloneForDrag } from '../editor/dragimage.js';
 import type { KagamiMD } from '../editor/editor.js';
+import { renderedSourceRange } from '../editor/renderedsource.js';
 import { CONCEALED, presentationClasses } from '../editor/reveal.js';
 import { type BlockRange, selectedBlocks } from '../state/selection.js';
 import { schema } from '../types/schema.js';
 import { calloutIcons, calloutLabels } from './callout.js';
-import { frontmatterTypeIcons, frontmatterValueType, isFlowCollection } from './frontmatter.js';
+import { frontmatterValueType, isFlowCollection } from './frontmatter.js';
 import { imageWidget, readImages } from './image.js';
 import { mathFormulas, mathPreview } from './math.js';
-import { createSequenceIndexBadge, entryValueKind, scalarPlaceholder, sequenceIndexDigits } from './propertyview.js';
+import { createEntryButton, createSequenceIndexBadge, scalarPlaceholder, sequenceIndexDigits } from './propertyview.js';
 
 /** A presentation DOM built from the selected model frontier. */
 export function blockPreview(view: EditorView, range: BlockRange): HTMLElement {
@@ -31,7 +33,7 @@ class PreviewContext {
   readonly serializer: DOMSerializer;
   readonly painted = new Set([
     ...presentationClasses,
-    'md-yaml-literal-prefix',
+    'md-yaml-quote-prefix',
     'md-code-block-token',
     'md-tag-slash',
     'md-tag-joint',
@@ -107,8 +109,14 @@ class PreviewContext {
   }
 
   inline(node: Node, pos: number, target: HTMLElement) {
-    const images = readImages(node, pos + 1);
+    const images = readImages(node, pos + 1, 'markdown');
     const formulas = mathFormulas(node, pos + 1);
+    // Snapshot only the selected presentations. A drag never opens a second host session.
+    const expressions = new Map<number, HTMLElement>();
+    for (const preview of this.original(pos)?.querySelectorAll<HTMLElement>('span.md-expression-preview') ?? []) {
+      const range = renderedSourceRange(preview);
+      if (range) expressions.set(range.to, preview);
+    }
     const imageNodes = [
       ...(this.original(pos)?.querySelectorAll<HTMLImageElement>('img.md-image-object') ?? []),
     ];
@@ -145,6 +153,11 @@ class PreviewContext {
           }
         }
       } else container.append(this.serializer.serializeNode(child, { document: this.document }));
+      const expression = expressions.get(start + child.nodeSize);
+      if (expression) {
+        while (active.length) container = active.pop()!.parent;
+        target.append(cloneForDrag(expression));
+      }
       for (const formula of formulas.filter(formula => formula.to === start + child.nodeSize)) {
         while (active.length) container = active.pop()!.parent;
         const preview = mathPreview(formula.value, false, this.document);
@@ -223,6 +236,13 @@ class PreviewContext {
         dom.append(content, mount);
         break;
       }
+      case schema.nodes.expressionBlock: {
+        const original = this.original(pos)!;
+        dom.classList.toggle('md-expression-editing', original.classList.contains('md-expression-editing'));
+        const preview = original.querySelector(':scope > .md-expression-preview');
+        if (preview) dom.prepend(cloneForDrag(preview));
+        break;
+      }
       case schema.nodes.mathBlock: {
         dom = this.element('div', 'md-math-block');
         dom.dataset.mathBlock = 'true';
@@ -269,16 +289,9 @@ class PreviewContext {
         break;
       }
       case schema.nodes.yamlPair: {
-        const mount = this.element('span', 'md-yaml-type');
-        const button = this.element('button', 'frontmatter-type-button');
-        const value = node.lastChild!;
-        const type = frontmatterValueType(value);
-        button.append(this.icon(frontmatterTypeIcons[type]));
-        mount.append(button);
+        const { mount } = createEntryButton(dom, node.lastChild!);
         content = this.element('div', 'md-yaml-entry-content');
         dom.dataset.inFlow = String(Boolean(parent && isFlowCollection(parent)));
-        dom.dataset.valueKind = entryValueKind(value);
-        dom.dataset.valueType = type;
         dom.replaceChildren(mount, content);
         break;
       }
@@ -314,15 +327,9 @@ class PreviewContext {
     }
     if (parent?.type === schema.nodes.yamlSequence) {
       const item = this.element('div', 'md-yaml-item');
-      const type = frontmatterValueType(node);
       const inFlow = isFlowCollection(parent);
       item.dataset.inFlow = String(inFlow);
-      item.dataset.valueKind = entryValueKind(node);
-      item.dataset.valueType = type;
-      const mount = this.element('span', 'md-yaml-type');
-      const button = this.element('button', 'frontmatter-type-button');
-      button.append(this.icon(frontmatterTypeIcons[type]));
-      mount.append(button);
+      const { mount } = createEntryButton(item, node);
       const entry = this.element('div', 'md-yaml-entry-content');
       if (!inFlow) {
         const badge = createSequenceIndexBadge(this.document, childIndex + 1);

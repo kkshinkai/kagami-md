@@ -11,6 +11,7 @@ import { Decoration } from 'prosemirror-view';
 import { PluginDesc } from '../editor/plugin.js';
 import { CAPSULE_START, META, REVEALED, revealState, type SourcePresentation } from '../editor/reveal.js';
 import { triggerRange, type TriggerSource } from '../editor/trigger.js';
+import { MarkRun } from '../state/markrun.js';
 import { isRevealed, type Revealing } from '../state/normalization.js';
 import { TagSyntax, WikiEmbedSyntax, WikilinkSyntax } from '../syntax/index.js';
 import { schema } from '../types/schema.js';
@@ -45,23 +46,22 @@ export const tagTriggerSource: TriggerSource = {
       return null;
     const query = field.source.slice(from + 1, field.caret);
     if (!query) return null;
-    const end = Math.max(field.caret, found.end);
-    // A space after the tag stays after the name: replace it with the one space the
-    // replacement writes, so the caret ends after it and no second space is left.
-    return { query, from: field.start + from, to: field.start + end + (field.source[end] === ' ' ? 1 : 0), openerLength: 1 };
+    // Body completion owns one separator. YAML padding belongs to the stored value.
+    const separator = field.mode !== 'yamlScalar' && field.source[found.end] === ' ';
+    return { query, from: field.start + from, to: field.start + found.end + (separator ? 1 : 0), openerLength: 1 };
   },
   apply(value, prompt, state) {
     const field = CompletionField.read(state);
     if (!field || !value || /[\r\n]/u.test(value)) return null;
-    const replacement = `#${value} `;
-    const source = field.replace(prompt.from, prompt.to, replacement);
-    if (source === null) return null;
+    const replacement = field.mode === 'yamlScalar' ? `#${value}` : `#${value} `;
+    const candidate = field.replace(prompt.from, prompt.to, replacement);
+    if (!candidate) return null;
     const from = prompt.from - field.start;
-    const valid = field.parse(source).some(token =>
+    const valid = candidate.syntax.some(token =>
       token instanceof TagSyntax && token.start === from &&
-      source.slice(token.start, token.end) === `#${value}`
+      candidate.source.slice(token.start, token.end) === `#${value}`
     );
-    return valid ? replacement : null;
+    return valid ? candidate.apply() : null;
   },
   same: () => true,
   snapshot: (id, prompt, rect) => ({
@@ -101,52 +101,37 @@ interface TagRange {
 
 const presentationKey = new PluginKey<SourcePresentation>('tag-interaction');
 
-/** A parser occurrence keeps its identity across the text nodes split by nested marks. */
-class TagReader {
-  readonly tags: TagRange[] = [];
-
-  read(node: Node, start: number): void {
-    if (!node.isTextblock) {
-      node.forEach((child, offset) => this.read(child, start + offset + 1));
-      return;
-    }
-    const occurrences = new Map<number, TagRange>();
-    const { tag, meta } = node.type.schema.marks;
-    node.forEach((child, offset) => {
-      const mark = tag!.isInSet(child.marks);
-      if (!mark) return;
-      let range = occurrences.get(mark.attrs.occurrence);
-      if (!range) {
-        range = { from: start + offset, to: start + offset, nameFrom: -1, joints: [] };
-        occurrences.set(mark.attrs.occurrence, range);
-      }
-      range.to = start + offset + child.nodeSize;
+/** Read each marked name and its joints, even if other marks split the text. */
+function readTags(node: Node, start: number): TagRange[] {
+  const tags: TagRange[] = [];
+  const { tag, meta } = node.type.schema.marks;
+  for (const run of MarkRun.read(node, type => type === tag)) {
+    const range: TagRange = { from: start + run.from, to: start + run.to, nameFrom: -1, joints: [] };
+    run.forEach((child, offset) => {
       if (meta!.isInSet(child.marks)) return;
-      const local = start + offset - range.from;
+      const local = offset - run.from;
       if (range.nameFrom < 0) range.nameFrom = local;
-      for (let index = 0; index < (child.text ?? '').length; index++) {
-        const character = child.text![index];
+      const text = child.text ?? '';
+      for (let index = 0; index < text.length; index++) {
+        const character = text[index];
         if (character === '/' || character === '-') range.joints.push({ offset: local + index, slash: character === '/' });
       }
     });
-    for (const range of occurrences.values()) {
-      if (range.nameFrom >= 0) this.tags.push(range);
-    }
+    if (range.nameFrom >= 0) tags.push(range);
   }
+  return tags;
 }
 
+/** The tags of the field at this position, or none outside a textblock. */
 function at(state: EditorState, position: number): readonly TagRange[] {
   const resolved = state.doc.resolve(position);
-  const reader = new TagReader();
-  if (resolved.parent.isTextblock) reader.read(resolved.parent, resolved.start());
-  return reader.tags;
+  return resolved.parent.isTextblock ? readTags(resolved.parent, resolved.start()) : [];
 }
 
+/** Paint capsule starts and wrap points in this field. */
 function draw(node: Node, position: number, _state: EditorState, _selection: TextSelection | null, visible: Revealing): Decoration[] {
-  const reader = new TagReader();
-  reader.read(node, position + 1);
   const decorations: Decoration[] = [];
-  for (const range of reader.tags) {
+  for (const range of readTags(node, position + 1)) {
     const { from, nameFrom } = range;
     const source = isRevealed(visible, range) ? `${META} ${REVEALED}` : META;
     decorations.push(Decoration.inline(from, from + nameFrom, { class: `${source} ${CAPSULE_START}` }));

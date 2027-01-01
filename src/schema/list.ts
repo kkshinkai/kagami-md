@@ -8,7 +8,7 @@
 import { DOMSerializer, type Node, NodeRange } from 'prosemirror-model';
 import { type Command, type EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state';
 import type { EditorView, ViewMutationRecord } from 'prosemirror-view';
-import { type BlockView, type HandleTarget, registerBlockView } from '../editor/blockview.js';
+import { type BlockView, editableControls, type HandleTarget, registerBlockView } from '../editor/blockview.js';
 import type { DOMNode } from '../editor/dom.js';
 import { routeHistoryKey } from '../editor/input.js';
 import { PluginDesc } from '../editor/plugin.js';
@@ -238,11 +238,7 @@ function taskCheckboxes(): Plugin {
         },
       },
     },
-    view: view => ({
-      update() {
-        for (const task of tasks) if (task.view === view) task.sync();
-      },
-    }),
+    view: view => ({ update: editableControls(view, tasks) }),
   });
 }
 
@@ -319,8 +315,9 @@ class TaskView implements BlockView {
 
   update(node: Node): boolean {
     if (node.type !== this.node.type || node.attrs.checked === null) return false;
+    const changed = node.attrs.checked !== this.node.attrs.checked;
     this.node = node;
-    this.sync();
+    if (changed) this.sync();
     return true;
   }
 

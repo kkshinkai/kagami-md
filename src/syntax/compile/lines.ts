@@ -440,6 +440,7 @@ export const blockTypes: Array<string> = [
   types.listOrdered,
   types.listUnordered,
   'mathFlow',
+  'expressionFlow',
   types.paragraph,
   types.setextHeading,
   'table',
@@ -460,6 +461,7 @@ const literalTypes: Array<string> = [
   'frontmatter',
   types.htmlFlow,
   'mathFlow',
+  'expressionFlow',
 ];
 
 /**

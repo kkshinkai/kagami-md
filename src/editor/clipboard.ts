@@ -16,7 +16,7 @@ import { BindingState } from '../state/bindings.js';
 import { isolateHistory } from '../state/history.js';
 import { defaultParser, getParser } from '../state/parser.js';
 import { BlockSelection } from '../state/selection.js';
-import { type Bindings, InlineMathSyntax, type Parser } from '../syntax/index.js';
+import { type Bindings, expression, InlineMathSyntax, Parser } from '../syntax/index.js';
 import { remove, replace } from '../transform/transform.js';
 import { annotatedBlockKinds, isInsideCarriedField, readAnnotation, readCarriedTree } from '../types/annotations.js';
 import { schema } from '../types/schema.js';
@@ -24,9 +24,9 @@ import { HTMLSerializer } from '../unparse/html.js';
 import { inlineSource } from '../unparse/inline.js';
 import { tableText } from '../unparse/tabletext.js';
 import { unparseAlone, unparseSlice } from '../unparse/unparse.js';
-import { adaptToYAMLTarget, classifyYAMLSlice, isYAMLCodeBlock, peelOpenWrapperSlice, yamlSliceToBody } from '../unparse/yamltransfer.js';
+import { classifyYAMLSlice, isYAMLCodeBlock, type YAMLSlice, yamlSliceToBody, YAMLTargetAdapter } from '../unparse/yamltransfer.js';
 import type { DOMNode } from './dom.js';
-import { closeSlice, paste, plainTextSlice } from './paste.js';
+import { closedYAMLSlice, paste, plainTextSlice } from './paste.js';
 
 const clipboardKey = new PluginKey<ClipboardController>('clipboard');
 
@@ -142,7 +142,7 @@ export function clipboard(options: clipboard.Options = {}): Plugin {
         if (!hit) return false;
         const $mouse = view.state.doc.resolve(hit.pos);
         if ($mouse.depth >= 1 && $mouse.node(1).type === schema.nodes.yamlFrontMatter) {
-          return dropInsideYAML(view, $mouse, slice, moved);
+          return dropInsideYAML(view, $mouse, slice, classified, moved);
         }
         return hasYAML ? dropYAMLToBody(view, $mouse, slice, moved) : false;
       },
@@ -194,10 +194,12 @@ export class ClipboardParser extends DOMParser {
   }
 
   override parseSlice(dom: DOMNode, options: ParseOptions & { context: ResolvedPos; }): Slice {
+    const markdown = this.parser();
     const carried = readCarriedTree(dom, this.schema);
     let field: Node | null = null;
-    if (carried && validCarriedFragment(carried.fragment)) {
-      if (!isInsideCarriedField(carried.fragment, carried.carrier)) return Slice.maxOpen(carried.fragment);
+    if (carried) {
+      // A selection inside one source field carries only its content, even across dialects.
+      if (!isInsideCarriedField(carried.fragment, carried.carrier)) return Slice.maxOpen(readCarriedBlocks(carried.fragment, markdown));
       field = carried.fragment.firstChild!;
       if (field.type === options.context?.parent.type) return new Slice(field.content, 0, 0);
       const content = carried.carrier.ownerDocument.createElement('div');
@@ -209,26 +211,30 @@ export class ClipboardParser extends DOMParser {
       for (const element of (dom as Element | DocumentFragment).querySelectorAll<HTMLElement>(
         '[data-markdown-source], [data-math-source]',
       )) {
-        const rule = this.annotation(element);
+        const rule = this.annotation(element, markdown);
         if (rule) annotations.push({ ...rule, tag: '[data-markdown-source], [data-math-source]', getAttrs: candidate => candidate === element ? rule.attrs ?? null : false });
       }
     }
     const parser = annotations.length ? new DOMParser(this.schema, [...annotations, ...this.rules]) : this;
     const slice = parser === this ? super.parseSlice(dom, options) : parser.parseSlice(dom, options);
-    const source = inlineSource(slice, options.context.doc, this.parser(), this.bindings(), options.context);
+    const blocks = annotations.length ? readCarriedBlocks(slice.content, markdown) : slice.content;
+    const imported = blocks === slice.content ? slice : Slice.maxOpen(blocks);
+    const source = inlineSource(imported, options.context.doc, markdown, this.bindings(), options.context);
     if (field && source.content.childCount === 1 && source.content.firstChild!.isTextblock)
       return Slice.maxOpen(Fragment.from(field.copy(source.content.firstChild!.content)), false);
     return source;
   }
 
-  private annotation(element: HTMLElement): Omit<TagParseRule, 'tag'> | null {
+  private annotation(element: HTMLElement, markdown: Parser): Omit<TagParseRule, 'tag'> | null {
     const source = element.getAttribute('data-markdown-source') ?? element.getAttribute('data-math-source');
     if (source === null) return null;
     const kind = element.getAttribute('data-markdown-kind');
     const math = element.getAttribute('data-math-display');
-    const markdown = this.parser();
     if (kind && annotatedBlockKinds.has(kind) || math === 'block') {
-      const content = parseBlocks(markdown.parseBlocks(source), source, this.schema);
+      // Validate the kind in the grammar it names before adapting the imported
+      // fragment to the receiver, just as for a carried tree.
+      const reader = kind === 'expressionBlock' && !markdown.expressions ? expressionReader : markdown;
+      const content = parseBlocks(reader.parseBlocks(source), source, this.schema);
       const node = content.firstChild;
       if (content.childCount !== 1 || node!.type.name !== (math === 'block' ? 'mathBlock' : kind)) return null;
       return { node: node!.type.name, attrs: node!.attrs, getContent: () => node!.content };
@@ -247,13 +253,26 @@ export class ClipboardParser extends DOMParser {
   }
 }
 
-function validCarriedFragment(fragment: Fragment): boolean {
+const expressionReader = new Parser({ target: 'editor', extensions: [expression] });
+
+/** Read unsupported blocks in the receiving dialect after validating the tree or annotation.
+ * Inline fields carry their text and undergo the ordinary correction pass. */
+function readCarriedBlocks(fragment: Fragment, parser: Parser): Fragment {
+  if (parser.expressions) return fragment;
+  let children: Node[] | undefined;
   for (let index = 0; index < fragment.childCount; index++) {
     const child = fragment.child(index);
-    if (!child.isInline && (!child.type.validContent(child.content) || !validCarriedFragment(child.content)))
-      return false;
+    if (child.type === schema.nodes.expressionBlock) {
+      const text = unparseAlone(child, parser).body;
+      children ??= fragment.content.slice(0, index);
+      children.push(...parseBlocks(parser.parseBlocks(text), text, schema).content);
+    } else {
+      const content = child.isTextblock || child.isLeaf ? child.content : readCarriedBlocks(child.content, parser);
+      if (content !== child.content) children ??= fragment.content.slice(0, index);
+      children?.push(child.copy(content));
+    }
   }
-  return true;
+  return children ? Fragment.fromArray(children) : fragment;
 }
 
 /** Consume the native paste origin before applying a transaction or invoking host callbacks. */
@@ -329,15 +348,16 @@ function dropInsideYAML(
   view: EditorView,
   $mouse: ResolvedPos,
   slice: Slice,
+  classified: YAMLSlice,
   moved: boolean,
 ): boolean {
   const sel = view.state.selection;
   if (moved && $mouse.pos >= sel.from && $mouse.pos <= sel.to) return true;
-  const classified = classifyYAMLSlice(slice);
-  const peeled = closeSlice(peelOpenWrapperSlice(slice), 0, 0);
-  if (classified.kind === 'inline' || (classified.kind === 'none' && isInlineScalarDrop(slice, peeled, $mouse))) {
+  const closed = closedYAMLSlice(slice, classified);
+  const { options } = Source.get(view.state);
+  if (classified.kind === 'inline' || (classified.kind === 'none' && isInlineScalarDrop(slice, closed, $mouse))) {
     if ($mouse.parent.type === schema.nodes.yamlScalar && $mouse.parent.attrs.tag !== 'boolean') {
-      const text = unparseSlice(slice, sel.$from, Source.get(view.state).options);
+      const text = unparseSlice(slice, sel.$from, options);
       const tr = isolateHistory(view.state.tr);
       const target = moved ? deleteMovedSelection(tr, sel, $mouse.pos) : $mouse.pos;
       if (tr.doc.resolve(Math.min(target, tr.doc.content.size)).parent.type === schema.nodes.yamlScalar) {
@@ -349,17 +369,9 @@ function dropInsideYAML(
     return true;
   }
   const collection = targetYAMLCollection($mouse);
-  const parser = getParser(view.state);
-  const incoming = classified.kind === 'entries'
-    ? classified.entries.content
-    : classified.kind === 'document'
-    ? classified.content.content
-    : peeled.content.content;
+  const adapter = new YAMLTargetAdapter(sel.$from, options);
   const targetSlot = collection.type === schema.nodes.yamlSequence ? 'sequence' : 'mapping';
-  const converted = adaptToYAMLTarget(incoming, targetSlot, view.state.schema, {
-    parser,
-    blockText: sourceNode => unparseAlone(sourceNode).body,
-  }).nodes;
+  const converted = adapter.adapt(closed.content.content, targetSlot).nodes;
   if (!converted.length) return true;
   const entrySlice = new Slice(Fragment.fromArray(converted), 0, 0);
   const targetPoint = dropPoint(view.state.doc, $mouse.pos, entrySlice);

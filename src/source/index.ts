@@ -7,4 +7,5 @@
 
 export type { EditorLoc, SourceLoc } from './location.js';
 export { type RetainedBlock, RetainedList } from './retained.js';
+export { Sequence } from './sequence.js';
 export { read, readSyntax, Source } from './source.js';

@@ -6,10 +6,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Emitter, type Event } from '@llvkagami/event';
-import type { Mark, MarkType, Node } from 'prosemirror-model';
+import type { Mark, MarkType, Node, ResolvedPos } from 'prosemirror-model';
 import { Plugin, type PluginView, TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { compositionState } from '../state/input.js';
+import { MarkRun } from '../state/markrun.js';
 import { normalizationKey, normalizeTextSelection } from '../state/normalization.js';
 import { schema } from '../types/schema.js';
 import type { DOMNode } from './dom.js';
@@ -291,10 +292,9 @@ class ReferencePluginView implements PluginView {
     if (!resolved.parent.isTextblock) return null;
     const piece = resolved.nodeAfter;
     if (!piece) return null;
-    const blockStart = resolved.start();
     const candidates: Target[] = [];
     for (const mark of piece.marks) {
-      const candidate = buildTarget(resolved.parent, blockStart, mark);
+      const candidate = buildTarget(resolved, mark);
       if (candidate) candidates.push(candidate);
     }
     candidates.sort((a, b) => (a.to - a.from) - (b.to - b.from));
@@ -416,64 +416,20 @@ function targetPosition(view: EditorView, eventTarget: EventTarget | null): numb
   return view.posAtDOM(syntaxElement, 0, 1);
 }
 
-function buildTarget(textblock: Node, blockStart: number, mark: Mark): Target | null {
-  if (isLinkMarkType(mark.type)) {
-    const range = findOccurrenceExtent(textblock, blockStart, mark.type, mark.attrs.occurrence);
-    if (!range) return null;
-    return {
-      type: 'link',
-      from: range.from,
-      to: range.to,
-      destination: mark.attrs.destination as string,
-    };
-  }
+/** Resolve only the run under the pointer. Equal neighboring references have their own targets. */
+function buildTarget(position: ResolvedPos, mark: Mark): Target | null {
+  const link = isLinkMarkType(mark.type);
+  if (!link && mark.type !== schema.marks.wikilink && mark.type !== schema.marks.tag) return null;
+  const run = MarkRun.at(position, mark);
+  const from = position.start() + run.from;
+  const to = position.start() + run.to;
+  if (link) return { type: 'link', from, to, destination: mark.attrs.destination };
   if (mark.type === schema.marks.wikilink) {
-    const range = findOccurrenceExtent(textblock, blockStart, mark.type, mark.attrs.occurrence);
-    if (!range) return null;
-    return {
-      type: 'wikilink',
-      from: range.from,
-      to: range.to,
-      destination: mark.attrs.destination as string,
-      alias: mark.attrs.displayText as string | null,
-    };
+    return { type: 'wikilink', from, to, destination: mark.attrs.destination, alias: mark.attrs.displayText };
   }
-  if (mark.type === schema.marks.tag) {
-    return buildTagTarget(textblock, blockStart, mark.attrs.occurrence as number);
-  }
-  return null;
-}
-
-function findOccurrenceExtent(
-  textblock: Node,
-  blockStart: number,
-  markType: MarkType,
-  occurrence: number,
-): { readonly from: number; readonly to: number; } | null {
-  let from = -1;
-  let to = -1;
-  textblock.forEach((child, offset) => {
-    for (const mark of child.marks) {
-      if (mark.type === markType && mark.attrs.occurrence === occurrence) {
-        if (from < 0) from = blockStart + offset;
-        to = blockStart + offset + child.nodeSize;
-      }
-    }
+  let tag = '';
+  run.forEach(piece => {
+    if (!schema.marks.meta.isInSet(piece.marks)) tag += piece.text ?? '';
   });
-  return from >= 0 ? { from, to } : null;
-}
-
-function buildTagTarget(textblock: Node, blockStart: number, occurrence: number): Target | null {
-  let from = -1;
-  let to = -1;
-  let name = '';
-  textblock.forEach((child, offset) => {
-    const mark = schema.marks.tag.isInSet(child.marks);
-    if (!mark || mark.attrs.occurrence !== occurrence) return;
-    if (from < 0) from = blockStart + offset;
-    to = blockStart + offset + child.nodeSize;
-    if (!schema.marks.meta.isInSet(child.marks)) name += child.text ?? '';
-  });
-  if (from < 0 || !name) return null;
-  return { type: 'tag', from, to, tag: name };
+  return tag ? { type: 'tag', from, to, tag } : null;
 }

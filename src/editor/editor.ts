@@ -5,11 +5,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Emitter, type Event } from '@llvkagami/event';
-import { AbstractDisposable } from '@llvkagami/lifecycle';
+import { Emitter, type Event, Relay } from '@llvkagami/event';
+import { AbstractDisposable, type IDisposable } from '@llvkagami/lifecycle';
 import { EditorView } from 'prosemirror-view';
 import { calloutTypeChoices } from '../schema/callout.js';
-import { codeBlockLanguages } from '../schema/code.js';
 import { readImageDestinations, refreshImages } from '../schema/image.js';
 import type { EditorLoc } from '../source/index.js';
 import { compositionState } from '../state/input.js';
@@ -17,8 +16,10 @@ import { KagamiState } from '../state/state.js';
 import { prepareClipboard } from './clipboard.js';
 import { executeEditorCommand, selectTableAxis } from './commands.js';
 import { connectionEvent, createEditorElement } from './dom.js';
+import { codeBlockLanguages, CodeLanguages, Highlighter } from './highlight.js';
 import { prepareInput } from './input.js';
 import { ReferenceController } from './reference.js';
+import type { TextMateGrammar } from './textmate.js';
 import { TriggerController } from './trigger.js';
 import { WidgetController } from './widget.js';
 
@@ -48,6 +49,7 @@ export class KagamiMD extends AbstractDisposable {
   /** @internal */
   view: EditorView | undefined;
   private readonly _onDidChangeContent = this._register(new Emitter<KagamiMD.ContentChangeEvent>());
+  private readonly _onDidChangePending = this._register(new Relay<boolean>());
   /** @internal */
   readonly _onDidError = this._register(new Emitter<KagamiMD.ErrorEvent>());
   /** @internal */
@@ -65,6 +67,12 @@ export class KagamiMD extends AbstractDisposable {
   /** @internal */
   readonly drawnSelection: boolean;
   /** @internal */
+  readonly concealQuotePrefix: boolean;
+  /** @internal */
+  readonly codeLanguages: CodeLanguages;
+  /** @internal */
+  readonly highlighter: Highlighter;
+  /** @internal */
   readonly references: ReferenceController;
   /** @internal */
   readonly widgets: WidgetController;
@@ -79,6 +87,8 @@ export class KagamiMD extends AbstractDisposable {
 
   /** Fires after the document's Markdown changes. */
   get onDidChangeContent(): Event<KagamiMD.ContentChangeEvent> { return this._onDidChangeContent.event; }
+  /** Fires with the new value when block syntax starts or stops being pending. */
+  get onDidChangePending(): Event<boolean> { return this._onDidChangePending.event; }
   /** Reports errors raised by editor operations. */
   get onDidError(): Event<KagamiMD.ErrorEvent> { return this._onDidError.event; }
   /** Fires when the live trigger, its text, or its viewport rectangle changes. */
@@ -118,20 +128,26 @@ export class KagamiMD extends AbstractDisposable {
         ...stateOrSpec,
         tag: stateOrSpec.tag ? {} : null,
         wikilink: stateOrSpec.wikilink ? {} : null,
+        frontmatter: { references: stateOrSpec.frontmatter?.references ?? false },
       });
       spec = {
         ...stateOrSpec,
         tag: stateOrSpec.tag ?? undefined,
         wikilink: stateOrSpec.wikilink ?? undefined,
+        frontmatter: { concealQuotePrefix: stateOrSpec.frontmatter?.concealQuotePrefix ?? false },
       };
       ownsState = true;
     }
     this.state = state;
     this.drawnSelection = spec.drawnSelection ?? false;
+    this.concealQuotePrefix = spec.frontmatter?.concealQuotePrefix ?? false;
     this.ownsState = ownsState;
-    if (this.state.isDisposed()) throw new Error('Editor state is disposed');
+    this.state.assertAttachable();
     this.readOnlyValue = spec.readOnly ?? false;
     try {
+      this.codeLanguages = spec.codeBlockLanguages?.length || spec.grammarDependencies
+        ? new CodeLanguages(spec) : CodeLanguages.builtIn;
+      this.highlighter = this._register(Highlighter.acquire(this.codeLanguages));
       this.dom = createEditorElement(document);
       this.references = new ReferenceController(this, spec);
       this.widgets = new WidgetController(this);
@@ -140,6 +156,7 @@ export class KagamiMD extends AbstractDisposable {
       const content = this.dom.appendChild(document.createElement('div'));
       this.state.attachView(this);
       this._register(this.state.onDidChangeContent(event => this._onDidChangeContent.fire(event)));
+      this._onDidChangePending.input = this.state.onDidChangePending;
       const editor = this;
       const view = new EditorView(
         { mount: content },
@@ -181,12 +198,25 @@ export class KagamiMD extends AbstractDisposable {
     return this.state.getMarkdown();
   }
 
+  /** Frozen picker choices for this view, including host languages. */
+  getCodeBlockLanguages(): readonly KagamiMD.CodeBlockLanguageChoice[] {
+    this.assertAlive();
+    return this.codeLanguages.choices;
+  }
+
+  /** Whether block syntax is waiting for conversion. See {@link KagamiState.isPending}. */
+  isPending(): boolean {
+    this.assertAlive();
+    return this.state.isPending();
+  }
+
   /** Whether edits on this editor view are currently disabled. */
   isReadOnly(): boolean { return this.readOnlyValue; }
 
   /** Disable or enable editing. Entering read-only mode retires the current widget and trigger. */
   setReadOnly(value: boolean): void {
     this.assertAlive();
+    if (!this.state.canChange()) return;
     const changed = value !== this.readOnlyValue;
     this.readOnlyValue = value;
     if (value) {
@@ -204,13 +234,14 @@ export class KagamiMD extends AbstractDisposable {
   /** Give keyboard focus to the editor view. */
   focus(): void {
     this.assertAlive();
+    if (!this.state.canChange()) return;
     this.view?.focus();
   }
 
   /** Execute a pure-JSON command on this editor. */
   execute(command: KagamiMD.Command): boolean {
     this.assertAlive();
-    return executeEditorCommand(this, command);
+    return this.state.canChange() && executeEditorCommand(this, command);
   }
 
   /** Take back the last change. Returns `false` when there is none. */
@@ -252,6 +283,7 @@ export class KagamiMD extends AbstractDisposable {
   /** Bind the host widget to one live owner, or release it with `null`. */
   setWidgetState(state: KagamiMD.WidgetState | null): void {
     this.assertAlive();
+    if (!this.state.canChange()) return;
     this.widgets.setWidgetState(state);
   }
 
@@ -264,6 +296,7 @@ export class KagamiMD extends AbstractDisposable {
   /** Merge resolved image URLs (`null` resets a destination back to its authored value) and refresh images. */
   setImageURLs(urls: Readonly<Record<string, string | null>>): void {
     this.assertAlive();
+    if (!this.state.canChange()) return;
     let changed = false;
     for (const [destination, resolved] of Object.entries(urls)) {
       if (resolved === null) {
@@ -283,6 +316,8 @@ export class KagamiMD extends AbstractDisposable {
 
   /** Run a browser clipboard operation for a selection or table axis that permits it. */
   private clipboard(operation: 'copy' | 'cut', target?: KagamiMD.TableAxisTarget): boolean {
+    // Both operations focus the view and can change a table selection.
+    if (!this.state.canChange()) return false;
     const view = this.view;
     if (!view || view.composing || compositionState(view.state)?.isComposing) return false;
     if (operation === 'cut' && (!view.editable || this.readOnlyValue)) return false;
@@ -304,6 +339,7 @@ export class KagamiMD extends AbstractDisposable {
   /** Settle pending input, release the view, and dispose or detach its document state. */
   override dispose(): void {
     if (this.destroyed || this.destroying) return;
+    if (!this.state.canChange()) return;
     this.destroying = true;
     const errors: unknown[] = [];
     const clean = (action: () => void) => {
@@ -316,11 +352,12 @@ export class KagamiMD extends AbstractDisposable {
     const view = this.view;
     for (const detach of this.detachHandlers) clean(detach);
     this.detachHandlers.clear();
-    this.destroyed = true;
     this.dom?.removeEventListener(connectionEvent, this.connectionChanged);
     clean(() => this.widgets?.destroy());
     clean(() => this.references?.destroy());
+    // Presentation handles can still read the document while the view releases them.
     clean(() => view?.destroy());
+    this.destroyed = true;
     this.imageURLs.clear();
     this.dom?.remove();
     if (this.ownsState) clean(() => this.state.dispose());
@@ -354,6 +391,40 @@ export class KagamiMD extends AbstractDisposable {
 }
 
 export namespace KagamiMD {
+  /** A TextMate grammar or a loader shared by code blocks and formulas. */
+  export type GrammarSource = TextMateGrammar | (() => Promise<TextMateGrammar>);
+
+  /** A local dependency supplied at construction. During change, mount and disposal,
+   * read the document and update results freely. Schedule edits after the callback
+   * returns. Synchronous writes are refused and reported through global
+   * reportError. Boolean commands return false. Attaching a view throws. */
+  export interface Formula {
+    /** Colors the source independently of the rendered result. */
+    readonly grammar?: GrammarSource;
+    /** Receive the initial insertion, then only settled edits, before their new targets mount. */
+    change?(splices: readonly Formula.Splice[]): void;
+    /** The target lives in an open shadow root. Supply local styles there.
+     * Its optional handle is disposed when the presentation ends. */
+    mount(occurrence: Formula.Occurrence, target: HTMLElement): IDisposable | void;
+  }
+
+  export namespace Formula {
+    /** One revision of a formula. Its ID is local to the document and can survive edits. */
+    export interface Occurrence {
+      readonly id: number;
+      readonly type: 'inline' | 'block';
+      /** Literal input without the delimiting braces. */
+      readonly source: string;
+    }
+
+    /** Replace a run in the host's sequence. Apply a batch in the order supplied. */
+    export interface Splice {
+      readonly index: number;
+      readonly deleteCount: number;
+      readonly insert: readonly Occurrence[];
+    }
+  }
+
   /** Primitive JSON values permitted across the FFI boundary. */
   export type JSONPrimitive = string | number | boolean | null;
 
@@ -389,23 +460,35 @@ export namespace KagamiMD {
 
   /** View options accepted when attaching an existing {@link KagamiState}. Every field may be left out. */
   export namespace View {
+    /** How the view presents structured front matter. */
+    export interface FrontmatterOptions {
+      /** Hide the first literal apostrophe outside the YAML value being edited. Defaults to false. */
+      readonly concealQuotePrefix?: boolean;
+    }
+
     /** Options for rendering and integrating an editor view without document state. */
     export interface Spec {
+      /** Additional languages in registration order. The last use of each name or alias wins. */
+      readonly codeBlockLanguages?: readonly CodeBlockLanguage[];
+      /** Grammars referenced by other grammars, keyed by their exact TextMate scope names. */
+      readonly grammarDependencies?: Readonly<Record<string, GrammarSource>>;
       readonly readOnly?: boolean;
       /** Draw text selection highlights instead of native highlights. Defaults to false. */
       readonly drawnSelection?: boolean;
       readonly link?: { readonly click?: ClickMode; };
       readonly tag?: { readonly click?: ClickMode; };
       readonly wikilink?: { readonly click?: ClickMode; };
+      readonly frontmatter?: FrontmatterOptions;
     }
   }
 
   /** Options accepted by `new KagamiMD(parent, spec)` when creating a standalone editor. Every field may be left out. */
-  export interface Spec extends Omit<State.Spec, 'tag' | 'wikilink'>, Omit<View.Spec, 'tag' | 'wikilink'> {
+  export interface Spec extends Omit<State.Spec, 'tag' | 'wikilink' | 'frontmatter'>, Omit<View.Spec, 'tag' | 'wikilink' | 'frontmatter'> {
     /** Enable `#tag` syntax when an object is given; `null` or omission disables it. */
     readonly tag?: { readonly click?: ClickMode; } | null;
     /** Enable `[[wikilink]]` syntax when an object is given; `null` or omission disables it. */
     readonly wikilink?: { readonly click?: ClickMode; } | null;
+    readonly frontmatter?: State.FrontmatterOptions & View.FrontmatterOptions;
   }
 
   /** The document owner, defined once in the state subsystem. */
@@ -454,7 +537,13 @@ export namespace KagamiMD {
       readonly rect: Rect;
     };
 
-  /** One language label offered by {@link KagamiMD.codeBlockLanguages}. */
+  /** A grammar and the spellings by which a code fence can select it. */
+  export interface CodeBlockLanguage extends CodeBlockLanguageChoice {
+    readonly aliases?: readonly string[];
+    readonly grammar: GrammarSource;
+  }
+
+  /** A language offered by the picker. Only these fields cross a native bridge. */
   export interface CodeBlockLanguageChoice {
     readonly value: string;
     readonly label: string;

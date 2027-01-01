@@ -37,7 +37,7 @@ interface Place {
 
 /** An outside query reads only the block holding its location. */
 export class SourceMap {
-  constructor(readonly tree: RetainedDoc, readonly options: unparse.Options, readonly parser: Parser) {}
+  constructor(readonly tree: RetainedDoc, readonly options: unparse.Options) {}
 
   sourceToEditor(location: SourceLoc, assoc: -1 | 1 = 1): EditorLoc {
     check(location, this.tree.length);
@@ -142,7 +142,7 @@ export class SourceMap {
     // The final physical ending is boundary text, but a literal body can end in a content
     // newline. Supply its actual terminator so reading does not consume that content newline.
     const text = block.body + (block.trailing.length ? '\n' : '');
-    const emptyLabels = emptyLabelIndices(node, text, address.item, this.parser);
+    const emptyLabels = emptyLabelIndices(node, text, address.item, this.options.parser);
     let probe = text;
     for (let index = emptyLabels.length - 1; index >= 0; index--) {
       const at = emptyLabels[index]!;
@@ -151,9 +151,9 @@ export class SourceMap {
     const source = address.source + block.leading.length;
     // The file's first unit reads with front matter.
     const blocks = source === 0 ? []
-      : this.parser.parseBlocks(probe);
+      : this.options.parser.parseBlocks(probe);
     const file = blocks.length ? null
-      : this.parser.parseFile(probe).document;
+      : this.options.parser.parseFile(probe).document;
     const roots = file?.frontMatter ? [file.frontMatter] : file?.children ?? blocks;
     const items = address.item && roots.length === 1 ? children(roots[0]!) : roots;
     if (file && !roots.length && !address.item && node.type === types.paragraph && !block.body.length) {

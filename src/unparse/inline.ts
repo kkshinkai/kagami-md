@@ -6,9 +6,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Fragment, Mark, type Node, type ResolvedPos, Slice } from 'prosemirror-model';
-import { fieldOptions } from '../parse/field.js';
+import { fieldOptions, isLiteralField } from '../parse/field.js';
 import { parseBlock, parseContent } from '../parse/parse.js';
-import { type Bindings, CodeSpanSyntax, HTMLTagBlockSyntax, type Parser, repairPhrasing } from '../syntax/index.js';
+import { type Bindings, CodeSpanSyntax, HTMLTagBlockSyntax, type Parser, type Phrasing } from '../syntax/index.js';
 
 /** Write formatting read from HTML as editable source, keeping the native block structure. */
 export function inlineSource(slice: Slice, document: Node, parser: Parser, bindings: Bindings, context?: ResolvedPos): Slice {
@@ -30,7 +30,7 @@ class SourceContext {
   readonly oneLine: boolean;
 
   constructor(readonly parser: Parser, readonly bindings: Bindings, context?: ResolvedPos) {
-    this.literal = Boolean(context?.parent.type.spec.code || context?.parent.type.spec.marks === '');
+    this.literal = context !== undefined && isLiteralField(context.parent.type);
     this.table = Boolean(context && Array.from({ length: context.depth + 1 }, (_, depth) => context.node(depth)).some(node => node.type.spec.tableRole === 'table'));
     this.oneLine = this.table || context?.parent.type.name === 'calloutTitle' ||
       context?.parent.type.name === 'heading' && context.parent.attrs.form === 'atx';
@@ -42,18 +42,15 @@ class SourceContext {
 
   node(node: Node, parent: Node | null, index: number): Node {
     // Markdown annotations already contain source, including its occurrence marks.
-    if (
-      this.literal || node.attrs.spelling != null || node.type.spec.code ||
-      node.type.spec.marks === '' || node.isLeaf
-    ) return node;
+    if (this.literal || node.attrs.spelling != null || isLiteralField(node.type) || node.isLeaf) return node;
     if (!node.isTextblock) return node.copy(this.fragment(node.content, node));
     const options = fieldOptions(node, parent, index);
     const table = this.table || options.phrasing === 'tableCell';
     const oneLine = this.oneLine || table || options.phrasing === 'atxHeading' || options.phrasing === 'calloutTitle';
     const writer = new InlineWriter(table, oneLine, this.parser);
     const references = needsReferences(node.content.content);
-    const protectedText = repairSource(writer.write(node.content.content, references ? 'references' : 'escaped'), options, false);
-    const literalText = repairSource(writer.write(node.content.content, references ? 'references' : 'literal'), options, true);
+    const protectedText = repairSource(this.parser, writer.write(node.content.content, references ? 'references' : 'escaped'), options.phrasing, false);
+    const literalText = repairSource(this.parser, writer.write(node.content.content, references ? 'references' : 'literal'), options.phrasing, true);
     const protectedContent = this.read(protectedText, node, options);
     const literalContent = this.read(literalText, node, options);
     const blocks = this.parser.transduce(protectedText, { ...options, bindings: this.bindings, settle: true });
@@ -115,13 +112,14 @@ class InlineWriter {
           result += this.code(raw);
           break;
         case 'htmlImage':
-          result += this.table ? repairTable(raw) : raw;
+          result += this.table ? repairSource(this.parser, raw, 'tableCell', false) : raw;
           break;
         case 'inlineMath':
+        case 'inlineExpression':
         case 'wikilink':
         case 'tag':
         case 'footnoteReference':
-          result += this.table ? repairTable(raw) : raw;
+          result += this.table ? repairSource(this.parser, raw, 'tableCell', false) : raw;
           break;
         case 'htmlLineBreak':
           result += this.oneLine ? raw : raw.replaceAll('<br/>', '\\\n');
@@ -148,7 +146,7 @@ class InlineWriter {
       }
       index = end;
     }
-    return this.table ? repairTable(result) : result;
+    return this.table ? repairSource(this.parser, result, 'tableCell', false) : result;
   }
 
   target(mark: Mark): string {
@@ -171,7 +169,7 @@ class InlineWriter {
     const padding = /^`|`$/.test(text) || /^ .* $/.test(text) && /[^ ]/.test(text) ? ' ' : '';
     const source = fence + padding + text + padding + fence;
     if (!this.table) return source;
-    const repaired = repairTable(source);
+    const repaired = repairSource(this.parser, source, 'tableCell', false);
     const reading = this.parser.transduce(repaired, { phrasing: 'tableCell' });
     const syntax = reading.kind === 'inline' && reading.children.length === 1 ? reading.children[0] : null;
     if (syntax instanceof CodeSpanSyntax && syntax.code === text) return repaired;
@@ -180,14 +178,8 @@ class InlineWriter {
 }
 
 /** Keep the imported field's grammar without promoting its text into blocks. */
-function repairSource(text: string, options: Parser.TransduceOptions, escapeBlocks: boolean): string {
-  for (const repair of repairPhrasing(text, options.phrasing, { escapeBlocks }).reverse())
-    text = text.slice(0, repair.start) + repair.insert + text.slice(repair.end);
-  return text;
-}
-
-function repairTable(text: string): string {
-  for (const repair of repairPhrasing(text, 'tableCell').reverse())
+function repairSource(parser: Parser, text: string, phrasing: Phrasing, escapeBlocks: boolean): string {
+  for (const repair of parser.repairPhrasing(text, phrasing, { escapeBlocks }).reverse())
     text = text.slice(0, repair.start) + repair.insert + text.slice(repair.end);
   return text;
 }
